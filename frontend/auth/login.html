@@ -23,7 +23,7 @@
           <label for="signin-captcha-answer">Enter the characters in the image</label>
           <input id="signin-captcha-answer" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" disabled>
           <button id="signin-captcha-refresh" class="auth-captcha-refresh" type="button">New image</button>
-          <div id="signin-captcha-status" class="auth-captcha-status" role="status"></div>
+          <div id="signin-captcha-status" class="auth-captcha-status" role="status">Connecting to the server…</div>
         </div>
         <button id="guest-submit" class="btn-auth" type="submit">Continue as a guest</button>
       </form>
@@ -32,7 +32,7 @@
   </main>
   <script src="/config.js"></script>
   <script src="/scripts/http.js"></script>
-  <script src="/scripts/captcha.js?v=image"></script>
-  <script src="/scripts/auth.js?v=image-captcha"></script>
+  <script src="/scripts/captcha.js?v=connection-status"></script>
+  <script src="/scripts/auth.js?v=connection-status"></script>
 </body>
 </html>

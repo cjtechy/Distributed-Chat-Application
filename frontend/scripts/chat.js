@@ -1408,7 +1408,7 @@
       localStorage.removeItem("token");
       localStorage.removeItem("username");
       localStorage.removeItem("is_admin");
-      window.location.replace("/auth/login?next=" + encodeURIComponent("/console/chat?group=" + groupId));
+      window.location.replace("/auth/login.html?next=" + encodeURIComponent("/console/chat?group=" + groupId));
     }
 
     function applyGroup(group) {
@@ -2132,6 +2132,6 @@
       });
       refreshAdminFlag();
     } else {
-      window.location.replace("/auth/login?next=" + encodeURIComponent("/console/chat"));
+      window.location.replace("/auth/login.html?next=" + encodeURIComponent("/console/chat"));
     }
 })();

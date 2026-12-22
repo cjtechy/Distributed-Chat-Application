@@ -87,12 +87,14 @@
       credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    }).catch(() => {
+      throw new Error("Could not connect to the server. Try again.");
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const message = response.status === 429
-        ? "Too many attempts. Try again shortly."
-        : (typeof data.detail === "string" ? data.detail : "Could not sign in. Try again.");
+      let message = typeof data.detail === "string" ? data.detail : "Could not sign in. Try again.";
+      if (response.status === 429) message = "Too many attempts. Try again shortly.";
+      if (response.status === 404) message = "Sign-in is unavailable on this server.";
       const error = new Error(message);
       error.status = response.status;
       throw error;
@@ -122,7 +124,7 @@
     }
     const captchaAnswer = captcha.takeAnswer();
     if (!captchaAnswer) {
-      showError("Complete the CAPTCHA to continue.");
+      if (captcha.isReady()) showError("Complete the CAPTCHA to continue.");
       return;
     }
     setBusy(true);

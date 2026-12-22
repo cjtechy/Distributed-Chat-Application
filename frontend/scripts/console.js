@@ -194,7 +194,7 @@
   if (path.indexOf("/console/settings") === 0) path = "/console/settings";
   if (path === "/console/admin") return;
   if (!token || !username) {
-    window.location.replace("/auth/login?next=" + encodeURIComponent(next));
+    window.location.replace("/auth/login.html?next=" + encodeURIComponent(next));
     return;
   }
 
@@ -304,7 +304,7 @@
     localStorage.removeItem("token");
     localStorage.removeItem("username");
     localStorage.removeItem("is_admin");
-    window.location.replace("/auth/login?next=/console");
+    window.location.replace("/auth/login.html?next=/console");
   }
 
   var logout = document.getElementById("console-logout");

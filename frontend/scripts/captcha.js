@@ -14,20 +14,35 @@
       answer.disabled = true;
       answer.value = "";
       image.hidden = true;
-      status.textContent = "Loading CAPTCHA…";
+      refresh.textContent = "New image";
+      status.textContent = "Connecting to the server…";
       try {
-        const response = await fetch(apiBase + "/captcha");
-        const data = await response.json();
-        if (!response.ok || !data.id || !data.image) {
-          throw new Error(typeof data.detail === "string" ? data.detail : "CAPTCHA could not load.");
+        const response = await fetch(apiBase + "/captcha", { cache: "no-store" });
+        if (response.status === 404) {
+          status.textContent = "Sign-in is unavailable on this server.";
+          refresh.textContent = "Retry connection";
+          return;
+        }
+        if (response.status === 429) {
+          status.textContent = "Too many requests. Wait a moment, then try again.";
+          refresh.textContent = "Retry connection";
+          return;
+        }
+        if (!response.ok) throw new Error("Connection failed");
+        const data = await response.json().catch(() => null);
+        if (typeof data?.id !== "string" || !data.id || typeof data.image !== "string" || !data.image) {
+          status.textContent = "The server could not load the sign-in image.";
+          refresh.textContent = "Retry connection";
+          return;
         }
         image.src = "data:image/png;base64," + data.image;
         image.hidden = false;
         answer.disabled = false;
         status.textContent = "";
         id = data.id;
-      } catch (error) {
-        status.textContent = (error.message || "CAPTCHA could not load.") + " Select New image to retry.";
+      } catch {
+        status.textContent = "Could not connect to the server. Try again.";
+        refresh.textContent = "Retry connection";
       } finally {
         refresh.disabled = false;
       }
@@ -41,6 +56,9 @@
     refresh.addEventListener("click", reset);
     return {
       start,
+      isReady() {
+        return Boolean(id);
+      },
       takeAnswer() {
         const text = answer.value.trim();
         if (!id || !text) {

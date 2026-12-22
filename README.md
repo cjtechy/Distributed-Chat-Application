@@ -105,7 +105,7 @@ These URLs are the **static frontend**, not FastAPI.
 | URL | What it is |
 |-----|------------|
 | `/` | Landing |
-| `/auth/login` | Guest sign-in |
+| `/auth/login.html` | Guest sign-in |
 | `/console` | Chat list |
 | `/console/chat` or `/console/chat?group=<id>` | Room (group or DM); calls start here |
 | `/console/group` | Create / join groups |
@@ -371,11 +371,33 @@ Frontend URLs live in `frontend/config.js`. Amplify serves that file as-is.
 
 ## Deploy
 
+### Frontend on AWS Amplify
+
+In the Amplify console, choose **Deploy from GitHub**, select the repository, and enter these values on the **Configure your app** screen.
+
+| Field | Value |
+|---|---|
+| Branch | `main` |
+| Root directory | `frontend` |
+| Framework | `Other` |
+| Install command | `true` |
+| Build command | `echo "Static frontend ready"` |
+| Output directory | `.` |
+| Database and authentication | Leave unchecked |
+| Environment variables | Leave empty |
+| Permissions | Create a new role (default) |
+
+The frontend is static HTML, CSS, and JavaScript. The output directory `.` publishes the contents of `frontend`. Choose **Create and Deploy**, then open the deployment URL. [AWS Amplify setup guide](https://docs.aws.amazon.com/amplify/latest/userguide/deploy-your-app-app.html)
+
+Open `/auth/login.html` on the deployment URL to test guest sign-in. The page loads from Amplify and shows the connection status while it requests the CAPTCHA from the API.
+
+For an existing Amplify Hosting app that uses the repository’s [`amplify.yml`](amplify.yml), set `AMPLIFY_MONOREPO_APP_ROOT=frontend` in **Hosting → Environment variables** and redeploy `main`. With auto build enabled, future pushes to `main` trigger a frontend deployment. [Amplify Hosting monorepo settings](https://docs.aws.amazon.com/amplify/latest/userguide/monorepo-configuration.html)
+
+### Backend on EC2
+
 The historical template was removed from tracking in `0954b38`. A recovered copy is for reference until its credential bootstrap is updated. The original EC2 user data embeds secret values and enables shell tracing.
 
-The frontend is already on **AWS Amplify**. This CloudFormation stack does not deploy it.
-
-It creates two EC2 tiers only:
+The CloudFormation stack creates two EC2 tiers.
 
 | Tier | What runs |
 |------|-----------|
