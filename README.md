@@ -451,6 +451,10 @@ sudo distributed-chat-compose up -d --build
 
 #### Show the matched stranger’s country
 
+If Cloudflare proxies the API hostname, enable **Network → IP Geolocation** in Cloudflare. On Lightsail, Caddy forwards the immediate Cloudflare proxy address to the API. The API checks that address against [Cloudflare’s published IP ranges](https://www.cloudflare.com/ips/) before using the visitor’s country header. This path works without a GeoLite2 database. [Cloudflare IP Geolocation instructions](https://developers.cloudflare.com/network/ip-geolocation/)
+
+For direct API traffic, configure the country database below. It also serves as a fallback when a trusted Cloudflare proxy forwards the visitor’s IP without a usable country code.
+
 Download and extract the [GeoLite2 Country MMDB](https://support.maxmind.com/knowledge-base/articles/download-and-update-maxmind-databases). Copy `GeoLite2-Country.mmdb` to the Lightsail instance, then install it from the directory containing the file.
 
 ```bash

@@ -952,7 +952,12 @@ async def find_stranger(
         await record_guest_activity(username, guest_id)
         # Use the client address resolved by Uvicorn's trusted proxy configuration.
         address = request.client.host if request.client else None
-        country_code = lookup_country(getattr(request.app.state, "country_database", None), address)
+        country_code = lookup_country(
+            getattr(request.app.state, "country_database", None),
+            address,
+            cloudflare_country=request.headers.get("CF-IPCountry"),
+            cloudflare_visitor=request.headers.get("CF-Connecting-IP"),
+        )
     match = await search_stranger(
         guest_id, username, payload.search_id, payload.start, payload.previous_group_id, country_code=country_code
     )
