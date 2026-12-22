@@ -5,14 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Distributed Chat</title>
   <meta name="description" content="Start a direct chat or create a group with Distributed Chat.">
-  <link rel="stylesheet" href="/assets/landing.css?v=simple-home">
-  <script src="/scripts/landing.js?v=simple-home" defer></script>
+  <link rel="stylesheet" href="/assets/landing.css?v=online-count">
+  <script src="/config.js" defer></script>
+  <script src="/scripts/http.js" defer></script>
+  <script src="/scripts/landing.js?v=online-count-threshold" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="site-header">
     <div class="page-width header-content">
       <a class="site-name" href="/">Distributed Chat</a>
+      <span class="online-count" id="online-count" hidden></span>
     </div>
   </header>
 

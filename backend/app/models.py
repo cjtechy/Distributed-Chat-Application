@@ -91,3 +91,8 @@ class StrangerSearchRequest(BaseModel):
     search_id: UUID
     start: bool = False
     previous_group_id: int | None = Field(default=None, gt=0)
+
+
+class ChatFeedbackRequest(BaseModel):
+    feedback_round: int = Field(ge=0, le=2147483647)
+    positive: bool = Field(strict=True)

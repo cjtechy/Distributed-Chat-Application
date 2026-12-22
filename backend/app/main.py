@@ -16,6 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from psycopg.errors import ForeignKeyViolation
 from pydantic import ValidationError
+from redis.exceptions import RedisError
 
 from app.auth import (
     create_access_token,
@@ -28,6 +29,7 @@ from app.captcha import create_captcha, require_captcha
 from app.database import (
     GUEST_IDLE_SECONDS,
     cancel_stranger_search,
+    chat_feedback_totals,
     close_pool,
     community_stats,
     create_group,
@@ -69,6 +71,7 @@ from app.database import (
     release_expired_chats,
     release_guest_usernames,
     sanitize_postgres_error,
+    save_chat_feedback,
     search_stranger,
     set_member_admin,
     set_video_calls_enabled,
@@ -89,6 +92,7 @@ from app.models import (
     AdminSessionResponse,
     AuthResponse,
     CallSignalRequest,
+    ChatFeedbackRequest,
     ChatMessage,
     CreateGroupRequest,
     DirectChatRequest,
@@ -109,6 +113,7 @@ from app.redis import (
     call_reference,
     clear_expired_chat,
     clear_expired_guest,
+    count_active_users,
     get_global_online_users,
     get_online_users,
     invalidate_username_cache,
@@ -172,11 +177,11 @@ def _cors_origins() -> list[str]:
     return [origin.strip() for origin in raw.split(",") if origin.strip()]
 
 
-async def get_current_user(
+async def get_guest_identity(
     request: Request,
     authorization: str | None = Header(default=None),
     dc_session: str | None = Cookie(default=None, alias=SESSION_COOKIE),
-) -> str:
+) -> tuple[str, int]:
     token = None
     if authorization and authorization.lower().startswith("bearer "):
         token = authorization.split(" ", 1)[1].strip()
@@ -193,7 +198,14 @@ async def get_current_user(
     if not identity:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
     username, guest_id = identity
-    if guest_id is None or not await guest_seconds_remaining(username, guest_id):
+    if guest_id is None:
+        raise HTTPException(status_code=401, detail="This guest account has expired.")
+    return username, guest_id
+
+
+async def get_current_user(request: Request, identity: tuple[str, int] = Depends(get_guest_identity)) -> str:
+    username, guest_id = identity
+    if not await guest_seconds_remaining(username, guest_id):
         raise HTTPException(status_code=401, detail="This guest account has expired.")
     request.state.guest_id = guest_id
     return username
@@ -936,12 +948,12 @@ async def find_stranger(
     match = await search_stranger(guest_id, username, payload.search_id, payload.start, payload.previous_group_id)
     if match["status"] == "unavailable":
         raise HTTPException(status_code=409, detail="Your encryption device is not ready. Try again.")
-    left_group_id = match.pop("left_group_id", None)
-    if left_group_id is not None:
+    left_chat = match.get("left_chat")
+    if left_chat:
         try:
-            await publish_message({"type": "stranger_left", "group_id": left_group_id})
+            await publish_message({"type": "stranger_left", **left_chat})
         except Exception:
-            logging.getLogger(__name__).exception("Could not publish stranger departure for room %s", left_group_id)
+            logging.getLogger(__name__).exception("Could not publish stranger departure for room %s", left_chat["group_id"])
     if match["status"] == "matched":
         await add_group_member_cache(match["group_id"], username)
     return match
@@ -953,6 +965,18 @@ async def stop_stranger_search(search_id: UUID, request: Request, _username: str
     if guest_id is None:
         raise HTTPException(status_code=403, detail="This search requires a guest session.")
     await cancel_stranger_search(guest_id, search_id)
+    return {"ok": True}
+
+
+@api_v1.post("/strangers/{group_id}/feedback")
+async def submit_chat_feedback(
+    payload: ChatFeedbackRequest,
+    group_id: int = Path(gt=0, le=2147483647),
+    identity: tuple[str, int] = Depends(get_guest_identity),
+):
+    # The signed guest identity can rate its finished chat for the lifetime of the feedback slot.
+    if not await save_chat_feedback(group_id, payload.feedback_round, identity[1], payload.positive):
+        raise HTTPException(status_code=404, detail="Feedback is unavailable for this chat.")
     return {"ok": True}
 
 
@@ -1015,6 +1039,14 @@ async def online(
     return {"users": users, "count": len(users), "max_users": max_users}
 
 
+@api_v1.get("/online-count")
+async def online_count():
+    try:
+        return {"count": await count_active_users()}
+    except RedisError as exc:
+        raise HTTPException(status_code=503, detail="Online count unavailable.") from exc
+
+
 @api_v1.get("/health")
 async def health():
     return {"ok": db_startup_error is None, "database": "offline" if db_startup_error else "online"}
@@ -1056,6 +1088,7 @@ async def admin_overview(admin: dict = Depends(get_current_admin)):
     return {
         **stats,
         "can_change_password": admin["guest_last_active"] is None,
+        "chat_feedback": await chat_feedback_totals(),
         "video_calls_enabled": await video_calls_enabled(),
         "online": {"users": online, "count": len(online), "max_users": max_users},
         "postgres": await postgres_status(),

@@ -182,7 +182,8 @@ async def init_db() -> None:
             ALTER TABLE groups
             ADD COLUMN IF NOT EXISTS is_direct BOOLEAN NOT NULL DEFAULT FALSE,
             ADD COLUMN IF NOT EXISTS is_stranger BOOLEAN NOT NULL DEFAULT FALSE,
-            ADD COLUMN IF NOT EXISTS stranger_left BOOLEAN NOT NULL DEFAULT FALSE
+            ADD COLUMN IF NOT EXISTS stranger_left BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS feedback_round INTEGER NOT NULL DEFAULT 0
             """
         )
         await conn.execute(
@@ -278,6 +279,7 @@ async def init_db() -> None:
             """
         )
         await setup_chat_expiry(conn)
+        await setup_chat_feedback(conn)
         await conn.commit()
     await _bootstrap_admin()
 
@@ -389,6 +391,95 @@ async def touch_chat(group_id: int) -> bool:
     return result.rowcount == 1
 
 
+async def setup_chat_feedback(conn) -> None:
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS chat_feedback_slots (
+            group_id INTEGER NOT NULL,
+            feedback_round INTEGER NOT NULL,
+            guest_id INTEGER NOT NULL,
+            expires_at TIMESTAMPTZ NOT NULL,
+            rated BOOLEAN NOT NULL DEFAULT FALSE,
+            PRIMARY KEY (group_id, feedback_round, guest_id)
+        )
+    """)
+    await conn.execute("CREATE INDEX IF NOT EXISTS chat_feedback_slots_expiry ON chat_feedback_slots (expires_at)")
+    await conn.execute("""
+        CREATE TABLE IF NOT EXISTS chat_feedback_totals (
+            day DATE NOT NULL,
+            positive BOOLEAN NOT NULL,
+            votes BIGINT NOT NULL,
+            PRIMARY KEY (day, positive)
+        )
+    """)
+    await conn.execute("""
+        CREATE OR REPLACE FUNCTION open_chat_feedback() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN
+            INSERT INTO chat_feedback_slots (group_id, feedback_round, guest_id, expires_at)
+            SELECT OLD.id, OLD.feedback_round, u.id, clock_timestamp() + INTERVAL '10 minutes'
+            FROM group_members m JOIN users u ON u.username = m.username
+            WHERE m.group_id = OLD.id AND u.guest_last_active IS NOT NULL
+            ON CONFLICT DO NOTHING;
+            RETURN OLD;
+        END
+        $$
+    """)
+    await conn.execute("""
+        CREATE OR REPLACE TRIGGER open_feedback_on_stranger_departure
+        AFTER UPDATE OF stranger_left ON groups
+        FOR EACH ROW WHEN (OLD.is_stranger AND NOT OLD.stranger_left AND NEW.stranger_left)
+        EXECUTE FUNCTION open_chat_feedback()
+    """)
+    await conn.execute("""
+        CREATE OR REPLACE TRIGGER open_feedback_on_stranger_chat_end
+        BEFORE DELETE ON groups
+        FOR EACH ROW WHEN (OLD.is_stranger AND NOT OLD.stranger_left)
+        EXECUTE FUNCTION open_chat_feedback()
+    """)
+
+
+async def save_chat_feedback(group_id: int, feedback_round: int, guest_id: int, positive: bool) -> bool:
+    assert pool is not None
+    async with pool.connection() as conn:
+        vote = await conn.execute(
+            """
+            WITH claimed AS (
+                UPDATE chat_feedback_slots SET rated = TRUE
+                WHERE group_id = %s AND feedback_round = %s AND guest_id = %s
+                  AND NOT rated AND expires_at > clock_timestamp()
+                RETURNING 1
+            )
+            INSERT INTO chat_feedback_totals (day, positive, votes)
+            SELECT CURRENT_DATE, %s, 1 FROM claimed
+            ON CONFLICT (day, positive) DO UPDATE SET votes = chat_feedback_totals.votes + 1
+            """,
+            (group_id, feedback_round, guest_id, positive),
+        )
+        if vote.rowcount:
+            await conn.commit()
+            return True
+        existing = await conn.execute(
+            """
+            SELECT 1 FROM chat_feedback_slots
+            WHERE group_id = %s AND feedback_round = %s AND guest_id = %s
+              AND rated AND expires_at > clock_timestamp()
+            """,
+            (group_id, feedback_round, guest_id),
+        )
+        return bool(await existing.fetchone())
+
+
+async def chat_feedback_totals() -> dict:
+    assert pool is not None
+    async with pool.connection() as conn:
+        result = await conn.execute("""
+            SELECT COALESCE(SUM(votes) FILTER (WHERE positive), 0)::bigint,
+                   COALESCE(SUM(votes) FILTER (WHERE NOT positive), 0)::bigint
+            FROM chat_feedback_totals
+        """)
+        positive, negative = await result.fetchone()
+    return {"positive": positive, "negative": negative}
+
+
 async def expire_idle_chats() -> None:
     assert pool is not None
     async with pool.connection() as conn:
@@ -400,6 +491,7 @@ async def expire_idle_chats() -> None:
             )
             """
         )
+        await conn.execute("DELETE FROM chat_feedback_slots WHERE expires_at <= clock_timestamp()")
         await conn.commit()
 
 
@@ -1262,6 +1354,7 @@ def _row_to_group(row: tuple) -> dict:
         "last_sender": row[12] if len(row) > 12 else None,
         "is_stranger": bool(row[13]) if len(row) > 13 else False,
         "stranger_left": bool(row[14]) if len(row) > 14 else False,
+        "feedback_round": row[15] if len(row) > 15 else None,
     }
 
 
@@ -1295,7 +1388,7 @@ _GROUP_SELECT = """
                    (SELECT msg.username FROM messages msg
                     WHERE msg.group_id = g.id
                     ORDER BY msg.created_at DESC LIMIT 1) AS last_sender,
-                   g.is_stranger, g.stranger_left
+                   g.is_stranger, g.stranger_left, g.feedback_round
             FROM groups g
             """
 
@@ -1565,7 +1658,7 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
         if not await account.fetchone():
             return {"status": "unavailable"}
 
-        left_group_id = None
+        left_chat = None
         if start:
             started = await conn.execute(
                 """
@@ -1593,13 +1686,13 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
                           SELECT 1 FROM group_members m
                           WHERE m.group_id = g.id AND m.username = %s
                       )
-                    RETURNING g.id
+                    RETURNING g.id, g.feedback_round
                     """,
                     (previous_group_id, username),
                 )
                 left_row = await left.fetchone()
                 if left_row:
-                    left_group_id = left_row[0]
+                    left_chat = {"group_id": left_row[0], "feedback_round": left_row[1]}
         result = await conn.execute(
             """
             UPDATE stranger_queue SET touched_at = clock_timestamp()
@@ -1615,7 +1708,7 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
         matched_room = row[0]
         if matched_room is not None:
             await conn.commit()
-            return {"status": "matched", "group_id": matched_room, "left_group_id": left_group_id}
+            return {"status": "matched", "group_id": matched_room, "left_chat": left_chat}
 
         # Sample the searches closest to expiring without sorting the entire queue randomly.
         result = await conn.execute(
@@ -1649,13 +1742,14 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
         pair = await result.fetchone()
         if not pair:
             await conn.commit()
-            return {"status": "waiting", "left_group_id": left_group_id}
+            return {"status": "waiting", "left_chat": left_chat}
 
         first_id, first_name, second_id, second_name = pair
         group_id = await direct_chat_id(conn, first_name, second_name)
         await conn.execute(
             """
             UPDATE groups SET is_stranger = TRUE, stranger_left = FALSE,
+                              feedback_round = feedback_round + 1,
                               expires_at = clock_timestamp() + INTERVAL '10 minutes'
             WHERE id = %s
             """,
@@ -1667,8 +1761,8 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
         )
         await conn.commit()
     if user_id in (first_id, second_id):
-        return {"status": "matched", "group_id": group_id, "left_group_id": left_group_id}
-    return {"status": "waiting", "left_group_id": left_group_id}
+        return {"status": "matched", "group_id": group_id, "left_chat": left_chat}
+    return {"status": "waiting", "left_chat": left_chat}
 
 
 async def cancel_stranger_search(user_id: int, search_id) -> None:

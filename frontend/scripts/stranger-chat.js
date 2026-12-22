@@ -12,6 +12,11 @@
   dialog.innerHTML =
     '<h2 id="stranger-search-title">Chat with a stranger</h2>' +
     '<p class="stranger-search-status" role="status"></p>' +
+    '<div class="chat-feedback" hidden>' +
+    '<fieldset><legend>How was that chat?</legend>' +
+    '<button type="button" data-rating="positive" aria-label="Thumbs up">👍</button>' +
+    '<button type="button" data-rating="negative" aria-label="Thumbs down">👎</button></fieldset>' +
+    '<p class="chat-feedback-status" role="status"></p></div>' +
     '<form method="dialog" class="app-dialog-actions">' +
     '<button class="btn-ghost" type="submit">Cancel</button>' +
     '<button class="btn-ghost stranger-search-retry" type="button" hidden>Retry</button></form>';
@@ -20,9 +25,16 @@
   const status = dialog.querySelector("[role=status]");
   const closeButton = dialog.querySelector('button[type="submit"]');
   const retryButton = dialog.querySelector(".stranger-search-retry");
+  const feedback = dialog.querySelector(".chat-feedback");
+  const ratingControls = feedback.querySelector("fieldset");
+  const ratingStatus = feedback.querySelector(".chat-feedback-status");
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   let currentSearch = null;
   let previousGroup = null;
+  let feedbackOffer = null;
+  let roomEnded = false;
+  let matchedGroup = null;
+  let matchTimer;
 
   function cancel(search) {
     clearTimeout(search.timer);
@@ -46,19 +58,56 @@
     status.textContent = "Stranger found";
     closeButton.textContent = "Open chat";
     retryButton.hidden = true;
-    const timer = setTimeout(() => dialog.close(), 1500);
-    dialog.addEventListener("close", () => {
-      clearTimeout(timer);
-      window.location.assign(`/console/chat?group=${encodeURIComponent(groupId)}`);
-    }, { once: true });
+    matchedGroup = groupId;
+    if (feedback.hidden || feedbackOffer.rated) matchTimer = setTimeout(() => dialog.close(), 1500);
   }
 
   dialog.addEventListener("close", () => {
-    if (!currentSearch) return;
-    const search = currentSearch;
-    currentSearch = null;
-    cancel(search);
+    if (matchedGroup !== null) {
+      clearTimeout(matchTimer);
+      window.location.assign(`/console/chat?group=${encodeURIComponent(matchedGroup)}`);
+      return;
+    }
+    if (currentSearch) {
+      const search = currentSearch;
+      currentSearch = null;
+      cancel(search);
+    }
+    if (roomEnded) window.location.replace("/console");
   });
+
+  ratingControls.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-rating]");
+    const offer = feedbackOffer;
+    if (!button || !offer || offer.rated || ratingControls.disabled) return;
+    ratingControls.disabled = true;
+    ratingStatus.textContent = "Saving feedback…";
+    try {
+      const response = await fetch(`${api}/strangers/${offer.groupId}/feedback`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ feedback_round: offer.feedbackRound, positive: button.dataset.rating === "positive" }),
+      });
+      if (!response.ok) throw new Error("Could not save feedback. Try again.");
+      offer.rated = true;
+      ratingControls.hidden = true;
+      ratingStatus.textContent = "Thanks for your feedback.";
+    } catch (error) {
+      ratingStatus.textContent = error.message || "Could not save feedback. Try again.";
+    } finally {
+      ratingControls.disabled = false;
+    }
+  });
+
+  function offerFeedback(groupId, feedbackRound) {
+    if (!Number.isInteger(feedbackRound) || feedbackRound < 0) return;
+    if (feedbackOffer?.groupId === groupId && feedbackOffer.feedbackRound === feedbackRound) return;
+    feedbackOffer = { groupId, feedbackRound, rated: false };
+    feedback.hidden = false;
+    ratingControls.hidden = false;
+    ratingStatus.textContent = "";
+    clearTimeout(matchTimer);
+  }
 
   async function poll(search, start) {
     if (currentSearch !== search) return;
@@ -79,6 +128,7 @@
         throw new Error("Stranger matching is unavailable on this server.");
       }
       if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not start the search.");
+      if (result.left_chat) offerFeedback(result.left_chat.group_id, result.left_chat.feedback_round);
       if (result.status === "matched") {
         showMatch(result.group_id);
         return;
@@ -114,11 +164,13 @@
   });
 
   window.addEventListener("chat:stranger-left", (event) => {
-    const groupId = event.detail.groupId;
-    if (dialog.open || currentSearch || previousGroup === groupId) return;
+    const { groupId, feedbackRound, ended = false } = event.detail;
+    offerFeedback(groupId, feedbackRound);
+    if (ended) roomEnded = true;
+    if (dialog.open || currentSearch || (previousGroup === groupId && !ended)) return;
     previousGroup = groupId;
     status.classList.remove("is-searching");
-    status.textContent = "Stranger left. Find someone else to chat with?";
+    status.textContent = ended ? "Chat ended." : "Stranger left the chat.";
     closeButton.textContent = "Close";
     retryButton.textContent = "Find next stranger";
     retryButton.hidden = false;

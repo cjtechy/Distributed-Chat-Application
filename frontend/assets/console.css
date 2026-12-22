@@ -1221,6 +1221,36 @@ body.console-chat .console-main {
   display: none;
 }
 
+.chat-feedback:not([hidden]) {
+  margin-block: 1rem;
+}
+
+.chat-feedback fieldset:not([hidden]) {
+  border: 0;
+  display: flex;
+  gap: 0.5rem;
+  padding: 0;
+}
+
+.chat-feedback legend {
+  margin-bottom: 0.5rem;
+}
+
+.chat-feedback button {
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border2);
+  border-radius: 50%;
+  background: var(--bg3);
+  font-size: 1.05rem;
+  cursor: pointer;
+}
+
+.chat-feedback button:hover,
+.chat-feedback button:focus-visible {
+  border-color: var(--sky);
+}
+
 .conversation-dialog[open] .stranger-search-status.is-searching {
   display: flex;
   align-items: center;

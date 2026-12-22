@@ -294,6 +294,7 @@
   }
 
   function clearSession() {
+    if (!window.dispatchEvent(new Event("chat:session-expired", { cancelable: true }))) return;
     if (API_BASE) {
       fetch(API_BASE + "/logout", {
         method: "POST",

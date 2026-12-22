@@ -63,6 +63,8 @@
     let currentIsDirect = false;
     let currentIsStranger = false;
     let strangerLeft = false;
+    let strangerChatEnded = false;
+    let feedbackRound = null;
     let currentPeer = "";
     let peerOnline = false;
     let peerLastSeen = "";
@@ -131,6 +133,10 @@
           const response = await fetch(`${API_BASE}/groups/${groupId}`, {
             headers: { Authorization: `Bearer ${token}` },
           });
+          if (currentIsStranger && (response.status === 401 || response.status === 404)) {
+            endStrangerChat();
+            return;
+          }
           if (!response.ok) return;
           const group = await response.json();
           const next = Boolean(group.online);
@@ -141,7 +147,7 @@
             peerOnline = next;
             if (peerOnline) markOwnMessagesDelivered();
           }
-          const departureChanged = group.stranger_left && markStrangerLeft();
+          const departureChanged = group.stranger_left && group.feedback_round === feedbackRound && markStrangerLeft();
           if (onlineChanged || lastSeenChanged || departureChanged) updateOnlineList();
         } catch {
           // Keep the last known presence if this poll fails.
@@ -621,16 +627,41 @@
     function markStrangerLeft() {
       if (!currentIsStranger || strangerLeft) return false;
       strangerLeft = true;
-      window.dispatchEvent(new CustomEvent("chat:stranger-left", { detail: { groupId } }));
+      window.dispatchEvent(new CustomEvent("chat:stranger-left", { detail: { groupId, feedbackRound } }));
       return true;
     }
+
+    function endStrangerChat() {
+      if (strangerChatEnded) return;
+      strangerChatEnded = true;
+      stopReconnect();
+      disconnectSocket();
+      clearInterval(presencePollTimer);
+      try { sessionStorage.removeItem("chat_group"); } catch {}
+      if (messageEl) messageEl.disabled = true;
+      if (sendEl) sendEl.disabled = true;
+      if (voiceBtn) voiceBtn.disabled = true;
+      updateOnlineList();
+      window.dispatchEvent(new CustomEvent("chat:stranger-left", {
+        detail: { groupId, feedbackRound, ended: true },
+      }));
+    }
+
+    window.addEventListener("chat:session-expired", (event) => {
+      if (!currentIsStranger) return;
+      event.preventDefault();
+      endStrangerChat();
+    });
 
     function updateOnlineList() {
       const others = [...onlineUsers].filter((name) => name !== username).sort();
       const allOnline = username ? [username, ...others] : [...onlineUsers].sort();
 
       if (strangerStatusEl) {
-        const label = currentIsStranger ? (strangerLeft ? "Stranger left" : "Stranger joined") : "";
+        let label = "";
+        if (currentIsStranger) {
+          label = strangerChatEnded ? "Chat ended" : strangerLeft ? "Stranger left" : "Stranger joined";
+        }
         if (strangerStatusEl.textContent !== label) strangerStatusEl.textContent = label;
       }
 
@@ -1335,12 +1366,17 @@
         return;
       }
       if (data.type === "room_expired") {
+        if (currentIsStranger) {
+          endStrangerChat();
+          return;
+        }
         manualDisconnect = true;
         try { sessionStorage.removeItem("chat_group"); } catch {}
         window.location.replace("/console");
         return;
       }
       if (data.type === "stranger_left") {
+        if (Number.isInteger(data.feedback_round) && data.feedback_round !== feedbackRound) return;
         if (markStrangerLeft()) updateOnlineList();
         return;
       }
@@ -1440,6 +1476,7 @@
       currentIsDirect = isDirect;
       currentIsStranger = isDirect && Boolean(group.is_stranger);
       strangerLeft = currentIsStranger && Boolean(group.stranger_left);
+      feedbackRound = currentIsStranger ? group.feedback_round : null;
       const nextStranger = document.getElementById("next-stranger");
       if (nextStranger) {
         nextStranger.hidden = !window.chatGuestId || !currentIsStranger;

@@ -57,6 +57,24 @@ a:focus-visible {
   text-decoration: none;
 }
 
+.online-count:not([hidden]) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: #bccac4;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.online-count::before {
+  content: "";
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: #48c985;
+}
+
 .skip-link {
   position: absolute;
   top: 0.75rem;

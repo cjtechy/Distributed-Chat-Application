@@ -25,6 +25,7 @@ REDIS_ONLINE_KEY = os.getenv("REDIS_ONLINE_KEY", "chat:online_users")
 REDIS_PRESENCE_KEY = os.getenv("REDIS_PRESENCE_KEY", "chat:presence")
 REDIS_LAST_SEEN_KEY = os.getenv("REDIS_LAST_SEEN_KEY", "chat:last_seen")
 REDIS_APP_ONLINE_KEY = os.getenv("REDIS_APP_ONLINE_KEY", "chat:app_online")
+REDIS_APP_HEARTBEATS_KEY = f"{REDIS_APP_ONLINE_KEY}:heartbeats"
 REDIS_USERNAME_KEY = os.getenv("REDIS_USERNAME_KEY", "chat:usernames")
 REDIS_URL = (
     f"redis://:{REDIS_PASSWORD}@{REDIS_HOST}:{REDIS_PORT}/{REDIS_DB}"
@@ -130,6 +131,7 @@ async def clear_expired_guest(username: str, guest_id: int, group_ids: list[int]
         pipe.delete(guest_lease_key(guest_id), call_ring_key(username), call_busy_key(username))
         for key in (REDIS_USERNAME_KEY, REDIS_PRESENCE_KEY, REDIS_LAST_SEEN_KEY, REDIS_APP_ONLINE_KEY):
             pipe.hdel(key, username)
+        pipe.zrem(REDIS_APP_HEARTBEATS_KEY, username)
         for group_id in group_ids:
             pipe.srem(group_members_key(group_id), username)
             pipe.hdel(group_online_key(group_id), username)
@@ -365,8 +367,11 @@ async def heartbeat_app(username: str) -> bool:
     """Record that this user is in the app. Returns True on offline -> online."""
     now = int(time.time())
     try:
-        prev = await redis_client.hget(REDIS_APP_ONLINE_KEY, username)
-        await redis_client.hset(REDIS_APP_ONLINE_KEY, username, now)
+        async with redis_client.pipeline() as pipe:
+            pipe.hget(REDIS_APP_ONLINE_KEY, username)
+            pipe.hset(REDIS_APP_ONLINE_KEY, username, now)
+            pipe.zadd(REDIS_APP_HEARTBEATS_KEY, {username: now})
+            prev, _, _ = await pipe.execute()
     except Exception:
         return False
     was_online = False
@@ -378,9 +383,17 @@ async def heartbeat_app(username: str) -> bool:
     return not was_online
 
 
+async def count_active_users() -> int:
+    cutoff = int(time.time()) - APP_ONLINE_TTL_S
+    return await redis_client.zcount(REDIS_APP_HEARTBEATS_KEY, f"({cutoff}", "+inf")
+
+
 async def mark_app_offline(username: str) -> None:
     try:
-        await redis_client.hdel(REDIS_APP_ONLINE_KEY, username)
+        async with redis_client.pipeline() as pipe:
+            pipe.hdel(REDIS_APP_ONLINE_KEY, username)
+            pipe.zrem(REDIS_APP_HEARTBEATS_KEY, username)
+            await pipe.execute()
     except Exception:
         pass
     await touch_last_seen(username)

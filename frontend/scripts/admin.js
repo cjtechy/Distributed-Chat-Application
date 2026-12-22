@@ -21,6 +21,7 @@
   var savingVideoCalls = false;
   var chatsDialog = document.getElementById("admin-chats-dialog");
   var dashboardError = document.getElementById("admin-dashboard-error");
+  var chatFeedback = document.getElementById("admin-chat-feedback");
   var viewLinks = document.querySelectorAll("[data-admin-view]");
 
   function showError(text) {
@@ -49,6 +50,7 @@
   }
 
   function setDashboardLoading() {
+    if (chatFeedback) chatFeedback.textContent = "Loading feedback…";
     setHtml(
       "stats",
       '<div class="stat-card is-loading"><b>...</b><span>Members</span></div>' +
@@ -153,6 +155,12 @@
 
   async function loadOverview() {
     var data = await api("/admin/overview");
+    if (chatFeedback) {
+      var feedback = data.chat_feedback;
+      chatFeedback.textContent = feedback
+        ? Number(feedback.positive).toLocaleString() + " thumbs up · " + Number(feedback.negative).toLocaleString() + " thumbs down"
+        : "Feedback unavailable.";
+    }
     passwordAction.hidden = !data.can_change_password;
     if (!savingVideoCalls && typeof data.video_calls_enabled === "boolean") {
       videoCalls.checked = data.video_calls_enabled;
@@ -275,6 +283,7 @@
       loadOverview().catch(function (err) {
         if (err.auth) authError = err;
         else {
+          if (chatFeedback) chatFeedback.textContent = "Feedback unavailable.";
           setHtml("stats", panelState(err.message || "Could not load overview.", "bad"));
           var health = document.getElementById("health");
           if (health) {
