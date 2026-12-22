@@ -549,7 +549,7 @@ LOAD_ROOM_MODE=groups USERS=400 LOAD_GROUP_COUNT=20 sh /opt/chat/test/rooms-load
 LOAD_ROOM_MODE=direct USERS=200 sh /opt/chat/test/rooms-load.sh
 ```
 
-Look at `WS /v1/ws group send` and `WS /v1/ws direct send` separately. This locustfile honors `-u` (no adaptive shape). Use an even `USERS` count for DMs so pairing works.
+Look at `WS /v1/ws group send` and `WS /v1/ws direct send` separately. These timings run from the send to the matching saved-message echo. To find the point where performance degrades, run fixed stages such as 10, 25, 50, and 100 users for two minutes each. Compare each stage’s p95, errors, and throughput, and watch `message_writer_queue` in the admin overview. Use a fresh token pool for each stage and an even `USERS` count for DMs. The room test covers group and direct messaging. Stranger matching needs its own workload.
 
 Cloud-scale Locust profiles (`Staging` / `Production`) are documented in [test/scale-targets.md](test/scale-targets.md). They are not something this laptop stack can run.
 

@@ -173,9 +173,36 @@ def _open_socket(host: str, group_id: int, token: str):
     timeout = _env_int("LOAD_WS_CONNECT_TIMEOUT", 30)
     ticket = room_ticket(host, token, group_id, timeout)
     ws = create_connection(f"{ws_host}/v1/ws?group={group_id}", timeout=timeout)
-    ws.send(json.dumps({"type": "auth", "ticket": ticket}))
-    ws.recv()
+    try:
+        ws.send(json.dumps({"type": "auth", "ticket": ticket}))
+        reply = json.loads(ws.recv())
+        if reply.get("type") != "online_list":
+            raise RuntimeError(reply.get("error") or "WebSocket did not confirm room access")
+    except Exception:
+        ws.close()
+        raise
     return ws
+
+
+def _wait_for_message_echo(ws, message: str, username: str, group_id: int) -> None:
+    timeout = ws.gettimeout()
+    deadline = time.monotonic() + _env_int("LOAD_WS_MESSAGE_TIMEOUT", 10)
+    try:
+        while (remaining := deadline - time.monotonic()) > 0:
+            ws.settimeout(remaining)
+            reply = json.loads(ws.recv())
+            if reply.get("error"):
+                raise RuntimeError(reply["error"])
+            if (
+                reply.get("id") is not None
+                and reply.get("group_id") == group_id
+                and reply.get("username") == username
+                and reply.get("message") == message
+            ):
+                return
+        raise TimeoutError("Timed out waiting for the saved message echo")
+    finally:
+        ws.settimeout(timeout)
 
 
 class RoomUser(User):
@@ -230,16 +257,17 @@ class RoomUser(User):
 
     @task(4)
     def send_message(self):
-        start = time.time()
-        payload = json.dumps({"message": encrypted_payload()})
+        start = time.monotonic()
+        message = encrypted_payload()
+        payload = json.dumps({"message": message})
         name = f"/v1/ws {self.kind} send"
         try:
             self.ws.send(payload)
-            self.ws.recv()
+            _wait_for_message_echo(self.ws, message, self.username, self.group_id)
             events.request.fire(
                 request_type="WS",
                 name=name,
-                response_time=(time.time() - start) * 1000,
+                response_time=(time.monotonic() - start) * 1000,
                 response_length=len(payload),
                 exception=None,
             )
@@ -247,7 +275,7 @@ class RoomUser(User):
             events.request.fire(
                 request_type="WS",
                 name=name,
-                response_time=(time.time() - start) * 1000,
+                response_time=(time.monotonic() - start) * 1000,
                 response_length=0,
                 exception=exc,
             )
@@ -256,7 +284,7 @@ class RoomUser(User):
             events.request.fire(
                 request_type="WS",
                 name=name,
-                response_time=(time.time() - start) * 1000,
+                response_time=(time.monotonic() - start) * 1000,
                 response_length=0,
                 exception=exc,
             )
