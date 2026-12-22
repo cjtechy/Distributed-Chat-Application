@@ -1453,7 +1453,7 @@ async def list_people(username: str, limit: int = 200) -> list[dict]:
             """
             SELECT username
             FROM users
-            WHERE username <> %s
+            WHERE username <> %s AND NOT is_admin
             ORDER BY username ASC
             LIMIT %s
             """,
@@ -1518,11 +1518,18 @@ async def get_or_create_direct_chat(me: str, other: str) -> dict:
     other_name = other.strip()
     if not other_name or other_name == me:
         raise ValueError("Choose another member to message")
-    if not await get_user_by_username(other_name):
-        raise ValueError("User not found")
-
     assert pool is not None
     async with pool.connection() as conn:
+        participants = await conn.execute(
+            """
+            SELECT username FROM users
+            WHERE username IN (%s, %s) AND NOT is_admin
+            ORDER BY username FOR SHARE
+            """,
+            (me, other_name),
+        )
+        if len(await participants.fetchall()) != 2:
+            raise ValueError("User not found")
         group_id = await direct_chat_id(conn, me, other_name)
         await conn.commit()
     group = await get_group(group_id, me)
@@ -1536,7 +1543,7 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
     async with pool.connection() as conn:
         account = await conn.execute(
             """
-            SELECT id FROM users u WHERE id = %s AND username = %s
+            SELECT id FROM users u WHERE id = %s AND username = %s AND NOT u.is_admin
                 AND guest_last_active > clock_timestamp() - %s * INTERVAL '1 second'
                 AND EXISTS (SELECT 1 FROM encryption_devices d WHERE d.username = u.username)
             FOR KEY SHARE
@@ -1587,6 +1594,7 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
                 FROM stranger_queue q JOIN users u ON u.id = q.user_id
                 WHERE q.matched_room IS NULL AND q.search_until > statement_timestamp()
                   AND q.touched_at > statement_timestamp() - INTERVAL '15 seconds'
+                  AND NOT u.is_admin
                   AND u.guest_last_active > statement_timestamp() - %s * INTERVAL '1 second'
                 ORDER BY q.search_until, q.user_id
                 LIMIT 32
@@ -1601,8 +1609,9 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
             JOIN users ub ON ub.id = b.user_id
             WHERE qa.matched_room IS NULL AND qb.matched_room IS NULL
               AND qa.search_until > clock_timestamp() AND qb.search_until > clock_timestamp()
+              AND NOT ua.is_admin AND NOT ub.is_admin
             ORDER BY random() LIMIT 1
-            FOR UPDATE OF qa, qb SKIP LOCKED FOR KEY SHARE OF ua, ub SKIP LOCKED
+            FOR UPDATE OF qa, qb SKIP LOCKED FOR SHARE OF ua, ub SKIP LOCKED
             """,
             (GUEST_IDLE_SECONDS,),
         )
