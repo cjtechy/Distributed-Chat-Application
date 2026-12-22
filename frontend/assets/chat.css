@@ -270,6 +270,9 @@ a {
   font-weight: 700;
   letter-spacing: -0.02em;
   line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .header-info p {
@@ -640,6 +643,7 @@ a {
   font-weight: 700;
   color: var(--sky);
   margin-bottom: 2px;
+  overflow-wrap: anywhere;
 }
 
 body.direct-chat .bubble .sender {
@@ -863,6 +867,7 @@ body.direct-chat .bubble .sender {
   font-size: 0.76rem;
   color: var(--sky);
   padding: 0 8px 6px;
+  overflow-wrap: anywhere;
 }
 
 #typing-indicator:not(:empty) {

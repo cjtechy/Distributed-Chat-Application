@@ -1,0 +1,320 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Single-instance Lightsail backend for Distributed Chat. The frontend is hosted separately.
+
+Parameters:
+  BundleId:
+    Type: String
+    Default: medium_3_0
+    AllowedPattern: '[a-zA-Z0-9_]+'
+    Description: Lightsail Linux bundle available in this Region.
+  BlueprintId:
+    Type: String
+    Default: ubuntu_24_04
+    AllowedPattern: '[a-zA-Z0-9_]+'
+    Description: Ubuntu Lightsail blueprint available in this Region.
+  AllowedSshCidr:
+    Type: String
+    Default: ''
+    Description: Leave blank to use browser SSH in Lightsail. For direct SSH, enter your public IPv4 followed by /32.
+  KeyName:
+    Type: String
+    Default: ''
+    Description: Existing Lightsail key pair in this Region. Leave blank for the regional default.
+  RepoUrl:
+    Type: String
+    Default: https://github.com/cjtechy/Distributed-Chat-Application.git
+    AllowedPattern: 'https://[a-zA-Z0-9.-]+/[a-zA-Z0-9._~%+/-]+'
+    Description: Public HTTPS Git repository to clone on first boot.
+  RepoRef:
+    Type: String
+    Default: main
+    AllowedPattern: '[a-zA-Z0-9][a-zA-Z0-9._/-]*'
+    Description: Public GitHub branch or tag to clone at first boot.
+  ApiDomain:
+    Type: String
+    Default: api.techgroupkenya.co.ke
+    AllowedPattern: '[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+'
+    Description: Public API hostname without a scheme or trailing dot.
+  WsDomain:
+    Type: String
+    Default: ws.techgroupkenya.co.ke
+    AllowedPattern: '[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+'
+    Description: Public WebSocket hostname without a scheme or trailing dot.
+  FrontendOrigin:
+    Type: String
+    Default: https://chat.techgroupkenya.co.ke
+    AllowedPattern: 'https://[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+'
+    Description: Exact HTTPS origin of the Amplify frontend, without a trailing slash.
+  CertbotEmail:
+    Type: String
+    Default: ''
+    AllowedPattern: '(?:[a-zA-Z0-9._+%-]+@[a-zA-Z0-9-]+(?:[.][a-zA-Z0-9-]+)+)?'
+    Description: Optional certificate contact email. Caddy uses this value for ACME.
+  AdminUsername:
+    Type: String
+    Default: admin
+    AllowedPattern: '[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,31}'
+    Description: Username for the initial admin account.
+  AdminCookieCrossSite:
+    Type: String
+    Default: '0'
+    AllowedValues: ['0', '1']
+    Description: Set to 1 only for an admin frontend on a different site.
+  HostedZoneId:
+    Type: String
+    Default: ''
+    AllowedPattern: '(?:Z[A-Z0-9]+)?'
+    Description: Route 53 public hosted zone ID for both hostnames. Leave blank to manage DNS yourself.
+
+Rules:
+  DistinctHostnames:
+    Assertions:
+      - Assert: !Not [!Equals [!Ref ApiDomain, !Ref WsDomain]]
+        AssertDescription: Use different hostnames for the API and WebSocket server.
+
+Conditions:
+  AllowDirectSsh: !Not [!Equals [!Ref AllowedSshCidr, '']]
+  HasKeyPair: !Not [!Equals [!Ref KeyName, '']]
+  ManageDns: !Not [!Equals [!Ref HostedZoneId, '']]
+
+Resources:
+  Backend:
+    Type: AWS::Lightsail::Instance
+    Properties:
+      InstanceName: !Sub '${AWS::StackName}-backend'
+      BlueprintId: !Ref BlueprintId
+      BundleId: !Ref BundleId
+      KeyPairName: !If [HasKeyPair, !Ref KeyName, !Ref 'AWS::NoValue']
+      Networking:
+        Ports:
+          - Protocol: tcp
+            FromPort: 22
+            ToPort: 22
+            CidrListAliases: [lightsail-connect]
+            Cidrs: !If [AllowDirectSsh, [!Ref AllowedSshCidr], []]
+            Ipv6Cidrs: []
+          - Protocol: tcp
+            FromPort: 80
+            ToPort: 80
+            Cidrs: ['0.0.0.0/0']
+            Ipv6Cidrs: ['::/0']
+          - Protocol: tcp
+            FromPort: 443
+            ToPort: 443
+            Cidrs: ['0.0.0.0/0']
+            Ipv6Cidrs: ['::/0']
+      UserData: !Sub |
+        #!/bin/sh
+        set -eu
+        umask 077
+        export DEBIAN_FRONTEND=noninteractive
+
+        apt-get -o Acquire::Retries=3 update
+        apt-get -o DPkg::Lock::Timeout=180 install -y ca-certificates curl git openssl
+        install -d -m 0755 /etc/apt/keyrings
+        curl -fsSL --retry 3 https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        chmod 0644 /etc/apt/keyrings/docker.asc
+        . /etc/os-release
+        cat > /etc/apt/sources.list.d/docker.sources <<DOCKER_APT
+        Types: deb
+        URIs: https://download.docker.com/linux/ubuntu
+        Suites: $VERSION_CODENAME
+        Components: stable
+        Architectures: $(dpkg --print-architecture)
+        Signed-By: /etc/apt/keyrings/docker.asc
+        DOCKER_APT
+        chmod 0644 /etc/apt/sources.list.d/docker.sources
+        apt-get -o Acquire::Retries=3 update
+        apt-get -o DPkg::Lock::Timeout=180 install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+        systemctl enable --now docker
+
+        app_dir=/opt/distributed-chat
+        if [ ! -d "$app_dir/.git" ]; then
+          git clone --single-branch --branch '${RepoRef}' '${RepoUrl}' "$app_dir"
+        fi
+
+        install -d -m 0700 /etc/distributed-chat
+        env_file=/etc/distributed-chat/server.env
+        if [ ! -e "$env_file" ]; then
+          staged_env=$(mktemp /etc/distributed-chat/server.env.XXXXXX)
+          {
+            printf 'SECRET_KEY=%s\n' "$(openssl rand -hex 32)"
+            printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+            printf 'REDIS_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+            printf 'ADMIN_PASSWORD=%s\n' "$(openssl rand -hex 32)"
+            cat <<'BACKEND_ENV'
+        ADMIN_USERNAME=${AdminUsername}
+        API_DOMAIN=${ApiDomain}
+        WS_DOMAIN=${WsDomain}
+        CORS_ORIGINS=${FrontendOrigin}
+        COOKIE_SECURE=1
+        ADMIN_COOKIE_CROSS_SITE=${AdminCookieCrossSite}
+        POSTGRES_HOST=postgres
+        POSTGRES_PORT=5432
+        POSTGRES_USER=chatapp
+        POSTGRES_DB=chatapp
+        POSTGRES_POOL_MAX=10
+        REDIS_HOST=redis
+        REDIS_PORT=6379
+        REDIS_DB=0
+        REDIS_CHAT_CHANNEL=chat:messages
+        REDIS_INBOUND_CHANNEL=chat:inbound
+        REDIS_ONLINE_KEY=chat:online_users
+        ERLANG_WS_PORT=8080
+        BACKEND_ENV
+          } > "$staged_env"
+          mv "$staged_env" "$env_file"
+        fi
+
+        caddyfile=/etc/distributed-chat/Caddyfile
+        if [ -n '${CertbotEmail}' ]; then
+          printf '{\n    email %s\n}\n\n' '${CertbotEmail}' > "$caddyfile"
+        else
+          : > "$caddyfile"
+        fi
+        cat >> "$caddyfile" <<'CADDYFILE'
+        {$API_DOMAIN} {
+            reverse_proxy api:8000
+        }
+
+        {$WS_DOMAIN} {
+            reverse_proxy ws:8080
+        }
+        CADDYFILE
+
+        cat > /etc/distributed-chat/compose.lightsail.yml <<'COMPOSE'
+        services:
+          postgres:
+            ports: !reset []
+            environment:
+              POSTGRES_PASSWORD: ${!POSTGRES_PASSWORD}
+            restart: unless-stopped
+
+          redis:
+            ports: !reset []
+            environment:
+              REDISCLI_AUTH: ${!REDIS_PASSWORD}
+            command: ["redis-server", "--appendonly", "yes", "--requirepass", "${!REDIS_PASSWORD}"]
+            volumes:
+              - chat-redis:/data
+            restart: unless-stopped
+
+          api:
+            ports: !reset []
+            env_file: !override [/etc/distributed-chat/server.env]
+            environment:
+              FORWARDED_ALLOW_IPS: 172.28.240.2
+            restart: unless-stopped
+
+          ws:
+            build: !override
+              context: .
+              # Rebar3 3.28 requires a newer OTP than the local Dockerfile uses.
+              dockerfile_inline: |
+                FROM erlang:28
+                WORKDIR /opt/chat/erlang-messaging
+                RUN curl -fsSL --retry 3 -o /usr/local/bin/rebar3 https://github.com/erlang/rebar3/releases/download/3.28.1/rebar3 && chmod +x /usr/local/bin/rebar3
+                COPY erlang-messaging /opt/chat/erlang-messaging
+                RUN rebar3 compile
+                CMD ["sh", "-c", "exec erl -noshell -noinput -pa _build/default/lib/*/ebin -eval 'application:ensure_all_started(chat_messaging).'"]
+            ports: !reset []
+            env_file: !override [/etc/distributed-chat/server.env]
+            volumes: !override
+              - /etc/distributed-chat/server.env:/etc/chat.env:ro
+            restart: unless-stopped
+
+          frontend:
+            profiles: [local-frontend]
+
+          proxy:
+            image: caddy:2-alpine
+            environment:
+              API_DOMAIN: ${!API_DOMAIN}
+              WS_DOMAIN: ${!WS_DOMAIN}
+            ports: ["80:80", "443:443"]
+            volumes:
+              - /etc/distributed-chat/Caddyfile:/etc/caddy/Caddyfile:ro
+              - chat-caddy-data:/data
+              - chat-caddy-config:/config
+            networks:
+              default:
+                ipv4_address: 172.28.240.2
+            restart: unless-stopped
+
+        networks:
+          default:
+            ipam:
+              config:
+                - subnet: 172.28.240.0/24
+                  # Keep Caddy's fixed address outside the dynamic pool.
+                  ip_range: 172.28.240.128/25
+
+        volumes:
+          chat-redis:
+          chat-caddy-data:
+          chat-caddy-config:
+        COMPOSE
+
+        cat > /usr/local/sbin/distributed-chat-compose <<'RUNNER'
+        #!/bin/sh
+        exec docker compose --project-name distributed-chat \
+          --env-file /etc/distributed-chat/server.env \
+          -f /opt/distributed-chat/docker-compose.yml \
+          -f /etc/distributed-chat/compose.lightsail.yml "$@"
+        RUNNER
+        chmod 0755 /usr/local/sbin/distributed-chat-compose
+
+        distributed-chat-compose up -d --build postgres redis api ws proxy
+        for attempt in $(seq 1 30); do
+          if distributed-chat-compose exec -T api python -c \
+            'import json, urllib.request; response = urllib.request.urlopen("http://127.0.0.1:8000/v1/health", timeout=2); raise SystemExit(not json.load(response)["ok"])' \
+            && distributed-chat-compose exec -T proxy wget -q -T 2 -O /dev/null http://ws:8080/health; then
+            echo "Distributed Chat backend services are healthy."
+            exit 0
+          fi
+          sleep 3
+        done
+        echo "A backend service failed its startup health check. Inspect distributed-chat-compose logs." >&2
+        exit 1
+
+  BackendIp:
+    Type: AWS::Lightsail::StaticIp
+    DependsOn: Backend
+    Properties:
+      StaticIpName: !Sub '${AWS::StackName}-ip'
+      AttachedTo: !Sub '${AWS::StackName}-backend'
+
+  ApiDnsRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: ManageDns
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref ApiDomain
+      Type: A
+      TTL: 300
+      ResourceRecords: [!GetAtt BackendIp.IpAddress]
+
+  WsDnsRecord:
+    Type: AWS::Route53::RecordSet
+    Condition: ManageDns
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref WsDomain
+      Type: A
+      TTL: 300
+      ResourceRecords: [!GetAtt BackendIp.IpAddress]
+
+Outputs:
+  StaticIpv4:
+    Description: Public IPv4 address for DNS and SSH.
+    Value: !GetAtt BackendIp.IpAddress
+  ApiHealthUrl:
+    Description: API health check after DNS and TLS are ready.
+    Value: !Sub 'https://${ApiDomain}/v1/health'
+  WebSocketHealthUrl:
+    Description: WebSocket service health check after DNS and TLS are ready.
+    Value: !Sub 'https://${WsDomain}/health'
+  SshHost:
+    Condition: AllowDirectSsh
+    Description: Ubuntu account for SSH. Use the private key for the selected Lightsail key pair.
+    Value: !Sub 'ubuntu@${BackendIp.IpAddress}'

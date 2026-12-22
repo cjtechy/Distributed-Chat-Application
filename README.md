@@ -391,7 +391,63 @@ The frontend is static HTML, CSS, and JavaScript. The output directory `.` publi
 
 Open `/auth/login.html` on the deployment URL to test guest sign-in. The page loads from Amplify and shows the connection status while it requests the CAPTCHA from the API.
 
+To serve the custom 404 page on Amplify, open **Hosting → Rewrites and redirects** and add this rule after any specific redirects. If a catch-all rule currently rewrites every path to `/index.html`, replace it with this rule. After deployment, visit `/missing-page` and confirm it displays **Page not found** with HTTP status `404`. [Amplify custom 404 example](https://docs.aws.amazon.com/amplify/hosting/userguide/redirect-rewrite-examples.html#simple-redirects-and-rewrites)
+
+```json
+{
+  "source": "/<*>",
+  "target": "/404.html",
+  "status": "404",
+  "condition": null
+}
+```
+
 For an existing Amplify Hosting app that uses the repository’s [`amplify.yml`](amplify.yml), set `AMPLIFY_MONOREPO_APP_ROOT=frontend` in **Hosting → Environment variables** and redeploy `main`. With auto build enabled, future pushes to `main` trigger a frontend deployment. [Amplify Hosting monorepo settings](https://docs.aws.amazon.com/amplify/latest/userguide/monorepo-configuration.html)
+
+### Backend on Lightsail
+
+The [Lightsail CloudFormation template](deploy/lightsail.yaml) defaults to the 4 GB Linux bundle. On first boot it pulls the app from GitHub, generates credentials on the instance, and starts PostgreSQL, Redis, FastAPI, Erlang, and Caddy. Caddy serves HTTPS and WebSockets on ports 80 and 443. The database, Redis, and application ports stay on the private Docker network. [Lightsail bundles](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-bundles.html)
+
+1. In the CloudFormation console, create a stack and upload `deploy/lightsail.yaml`. The template uses the same `AllowedSshCidr`, `KeyName`, `RepoUrl`, `ApiDomain`, `WsDomain`, `FrontendOrigin`, `CertbotEmail`, and `AdminUsername` parameter names as the EC2 template. Leave `AllowedSshCidr` blank to use browser SSH in Lightsail. Set `FrontendOrigin` to your exact Amplify site origin. For `KeyName`, enter an existing Lightsail key pair in the stack’s Region or leave it blank to use the regional default. [CloudFormation console setup](https://docs.aws.amazon.com/AWSCloudFormation/latest/UserGuide/cfn-console-create-stack.html)
+
+   If you want to connect directly with your SSH client, run this from the network you’ll connect from and paste the printed value into `AllowedSshCidr`.
+
+   ```bash
+   ssh_ipv4=$(curl -4fsS https://checkip.amazonaws.com) && printf '%s/32\n' "$ssh_ipv4"
+   ```
+
+2. Keep the default API and WebSocket hostnames to match [`frontend/config.js`](frontend/config.js). If your public DNS zone is in Route 53, set `HostedZoneId` to create both A records. Otherwise, point both hostnames to the stack’s `StaticIpv4` output at your DNS provider. Caddy issues certificates when DNS points to the instance and uses `CertbotEmail` as the optional certificate contact. [Caddy automatic HTTPS](https://caddyserver.com/docs/automatic-https)
+3. In the Lightsail console, open the backend instance and choose **Connect using SSH**. If you set `AllowedSshCidr`, you can also connect using the `SshHost` stack output. Wait for first-boot setup and check the service status.
+
+   ```bash
+   sudo cloud-init status --wait
+   sudo distributed-chat-compose ps
+   ```
+
+   Open the `ApiHealthUrl` and `WebSocketHealthUrl` stack outputs after DNS is ready. The API health response should show `"ok": true`. On the Amplify site, test `/auth/login.html` and send a test message.
+4. The initial admin username comes from `AdminUsername` and defaults to `admin`. On the instance, retrieve the bootstrap password privately:
+
+   ```bash
+   sudo grep '^ADMIN_PASSWORD=' /etc/distributed-chat/server.env
+   ```
+
+   Sign in at `/console/admin` and change the password under **Settings → Account**. Use a frontend custom domain on the same site as the API for admin cookies. If the frontend uses a different site, `AdminCookieCrossSite=1` also requires browser support for third-party cookies.
+
+For startup troubleshooting, check `sudo tail -n 150 /var/log/cloud-init-output.log` and `sudo distributed-chat-compose logs --tail=80`. If the first-boot log from an older template shows `set: Illegal option -o pipefail` in `part-001`, run the saved app setup with Bash on the existing instance:
+
+```bash
+script=/var/lib/cloud/instance/scripts/part-001
+pattern='^[[:space:]]*set -euo pipefail[[:space:]]*$'
+sudo grep -q "$pattern" "$script" && sudo sed -n "/$pattern/,\$p" "$script" | sudo bash
+sudo distributed-chat-compose ps
+```
+
+To update an existing deployment from a branch:
+
+```bash
+sudo git -C /opt/distributed-chat pull --ff-only
+sudo distributed-chat-compose up -d --build
+```
 
 ### Backend on EC2
 

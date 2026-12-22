@@ -53,6 +53,13 @@
       return start();
     }
 
+    answer.addEventListener("input", () => {
+      const uppercase = answer.value.toUpperCase();
+      if (answer.value === uppercase) return;
+      const { selectionStart, selectionEnd, selectionDirection } = answer;
+      answer.value = uppercase;
+      answer.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+    });
     refresh.addEventListener("click", reset);
     return {
       start,
@@ -60,7 +67,7 @@
         return Boolean(id);
       },
       takeAnswer() {
-        const text = answer.value.trim();
+        const text = answer.value.trim().toUpperCase();
         if (!id || !text) {
           start();
           if (!answer.disabled) answer.focus();
