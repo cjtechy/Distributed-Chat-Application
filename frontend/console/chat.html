@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Chat — Distributed Chat</title>
-  <link rel="stylesheet" href="/assets/console.css?v=layout">
-  <link rel="stylesheet" href="/assets/chat.css?v=layout">
+  <link rel="stylesheet" href="/assets/console.css?v=stranger-retry">
+  <link rel="stylesheet" href="/assets/chat.css?v=automatic-encryption">
 </head>
 <body class="console-chat">
   <div class="console-app">
@@ -50,16 +50,16 @@
             <div class="chat-inbox-head">
               <h1>Chats</h1>
               <div class="chat-inbox-actions">
-                <a class="wa-icon-btn" href="/console/direct" aria-label="New chat">
+                <button class="wa-icon-btn" type="button" data-new-conversation aria-label="Start a conversation" aria-haspopup="dialog" aria-controls="new-conversation">
                   <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-                </a>
+                </button>
                 <div class="wa-more">
                   <button class="wa-icon-btn" id="inbox-more-btn" type="button" aria-label="More" aria-expanded="false" aria-haspopup="true">
                     <svg width="19" height="19" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
                   </button>
                   <div class="wa-more-menu" id="inbox-more-menu" hidden>
-                    <a href="/console/group">New group</a>
-                    <a href="/console/direct">New chat</a>
+                    <a href="/console/group#group-name">New group</a>
+                    <a href="/console/direct#direct-username">New chat</a>
                     <a href="/console/settings">Settings</a>
                   </div>
                 </div>
@@ -105,6 +105,9 @@
                 </div>
               </div>
               <div class="header-actions">
+                <button id="encryption-btn" class="btn-icon" type="button" aria-label="Encryption devices" title="Encryption devices" disabled>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+                </button>
                 <button id="video-call-btn" class="btn-icon" type="button" aria-label="Video call" disabled>
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
                 </button>
@@ -116,6 +119,9 @@
                 </a>
               </div>
             </header>
+            <div class="stranger-actions">
+              <button class="btn-ghost" id="next-stranger" type="button" data-stranger-search hidden>Next stranger</button>
+            </div>
             <div id="group-call-banner" class="group-call-banner" hidden>
               <span class="group-call-banner-pulse" aria-hidden="true"></span>
               <span id="group-call-banner-text">Ongoing group call</span>
@@ -153,16 +159,13 @@
             <footer class="chat-footer">
               <div id="typing-indicator"></div>
               <form id="chat-form" class="compose-bar">
-                <button class="btn-icon btn-camera" type="button" tabindex="-1" aria-hidden="true">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                </button>
                 <div class="compose-field">
                   <input id="message" type="text" placeholder="Type a message" autocomplete="off" maxlength="4000">
                   <button class="btn-icon btn-attach" type="button" tabindex="-1" aria-hidden="true">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
                   </button>
                 </div>
-                <button id="voice-btn" class="btn-icon btn-voice" type="button" aria-label="Record voice message" aria-pressed="false">
+                <button id="voice-btn" class="btn-icon btn-voice" type="button" aria-label="Record audio for server transcription" title="Audio is sent to the server for transcription" aria-pressed="false">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
                 </button>
                 <button id="send" class="btn-icon btn-send" type="submit" aria-label="Send" hidden>
@@ -175,6 +178,19 @@
       </div>
     </main>
   </div>
+
+  <dialog id="encryption-dialog" class="app-dialog-sheet conversation-dialog" aria-labelledby="encryption-title">
+    <h2 id="encryption-title">Encryption devices</h2>
+    <p>Compare a new device’s fingerprint with its owner before trusting it.</p>
+    <div id="encryption-devices"></div>
+    <form method="dialog">
+      <p id="encryption-feedback" role="status"></p>
+      <div class="app-dialog-actions">
+        <button class="btn-ghost" type="submit">Close</button>
+        <button id="encryption-approve" class="btn-primary" type="button" hidden>Trust new devices</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="call-overlay" class="call-overlay" hidden>
     <div id="call-ring" class="call-ring" hidden>
@@ -240,8 +256,10 @@
 
   <script src="/config.js"></script>
   <script src="/scripts/http.js"></script>
-  <script src="/scripts/call.js?v=layout"></script>
-  <script src="/scripts/console.js?v=layout"></script>
-  <script src="/scripts/chat.js?v=layout"></script>
+  <script src="/scripts/call.js?v=authorized-calls"></script>
+  <script src="/scripts/console.js?v=guest-expiry"></script>
+  <script src="/scripts/message-encryption.js?v=legacy"></script>
+  <script src="/scripts/chat.js?v=room-ticket"></script>
+  <script src="/scripts/stranger-chat.js?v=5"></script>
 </body>
 </html>

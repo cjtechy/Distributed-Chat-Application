@@ -37,7 +37,7 @@
         <p class="lead">Create a room or join one that’s already here.</p>
 
         <form id="group-form" class="group-form">
-          <input id="group-name" type="text" maxlength="40" minlength="2" placeholder="Group name" required autocomplete="off">
+          <input id="group-name" type="text" maxlength="40" minlength="2" aria-label="Group name" placeholder="Group name" required autocomplete="off">
           <button class="btn-primary" type="submit">Create</button>
         </form>
         <p id="group-error" class="form-error" hidden></p>
@@ -77,8 +77,8 @@
   </nav>
   <script src="/config.js"></script>
   <script src="/scripts/http.js"></script>
-  <script src="/scripts/call.js?v=layout"></script>
-  <script src="/scripts/console.js?v=layout"></script>
+  <script src="/scripts/call.js?v=authorized-calls"></script>
+  <script src="/scripts/console.js?v=guest-expiry"></script>
   <script src="/scripts/groups.js?v=sk-t"></script>
 </body>
 </html>

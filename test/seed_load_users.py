@@ -1,5 +1,5 @@
 """
-Pre-register load-test users and mint JWT tokens (one-time, offline).
+Create temporary guest accounts and mint JWT tokens for load tests.
 
 Usage:
   python test/seed_load_users.py --count 2000
@@ -15,41 +15,30 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import requests
+from guest_session import guest_payload
 
 
-def _ensure_token(host: str, prefix: str, index: int, password: str) -> tuple[int, str, str | None, str | None]:
-    username = f"{prefix}_{index:04d}"
+def _ensure_token(host: str, index: int) -> tuple[int, str, str | None, str | None]:
     try:
-        register = requests.post(
-            f"{host}/v1/register",
-            json={"username": username, "password": password},
-            timeout=60,
-        )
-        if register.status_code not in (200, 400):
-            return index, username, None, f"register {register.status_code}: {register.text}"
-        if register.status_code == 400 and "taken" not in register.text.lower():
-            return index, username, None, f"register 400: {register.text}"
-
         login = requests.post(
-            f"{host}/v1/login",
-            json={"username": username, "password": password},
+            f"{host}/v1/guest",
+            json=guest_payload(),
             timeout=60,
         )
     except requests.RequestException as exc:
-        return index, username, None, str(exc)
+        return index, f"guest slot {index}", None, str(exc)
 
     if login.status_code != 200:
-        return index, username, None, f"login {login.status_code}: {login.text}"
+        return index, f"guest slot {index}", None, f"Guest sign-in failed: {login.status_code}"
 
-    return index, username, login.json()["access_token"], None
+    data = login.json()
+    return index, data["username"], data["access_token"], None
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Pre-register load test users and mint JWT tokens")
+    parser = argparse.ArgumentParser(description="Create load test guests and mint JWT tokens")
     parser.add_argument("--host", default="http://127.0.0.1:8000")
     parser.add_argument("--count", type=int, default=1000)
-    parser.add_argument("--prefix", default="load_ws")
-    parser.add_argument("--password", default="loadpass123")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument(
         "--tokens-out",
@@ -61,11 +50,11 @@ def main() -> int:
     errors: list[str] = []
     tokens_by_index: dict[int, tuple[str, str]] = {}
 
-    print(f"Seeding {args.count} users as {args.prefix}_XXXX on {args.host} ...")
+    print(f"Seeding {args.count} guests on {args.host} ...")
 
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         futures = [
-            pool.submit(_ensure_token, args.host, args.prefix, i, args.password)
+            pool.submit(_ensure_token, args.host, i)
             for i in range(args.count)
         ]
         for idx, future in enumerate(as_completed(futures), start=1):
@@ -98,7 +87,6 @@ def main() -> int:
         out_path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "host": args.host,
-            "prefix": args.prefix,
             "users": [
                 {"username": tokens_by_index[i][0], "token": tokens_by_index[i][1]}
                 for i in range(args.count)

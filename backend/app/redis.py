@@ -106,14 +106,43 @@ async def publish_message(message: dict):
     await redis_client.publish(REDIS_CHAT_CHANNEL, sign_bus_payload(message))
 
 
-WS_TICKET_PREFIX = "chat:ws_ticket:"
+WS_TICKET_PREFIX = "chat:ws_ticket:v2:"
 WS_TICKET_TTL_S = 30
 
 
-async def issue_ws_ticket(username: str) -> str:
+async def issue_ws_ticket(username: str, guest_id: int, group_id: int) -> str:
     ticket = secrets.token_urlsafe(32)
-    await redis_client.setex(f"{WS_TICKET_PREFIX}{ticket}", WS_TICKET_TTL_S, username)
+    identity = f"{username}:{guest_id}:{group_id}"
+    await redis_client.setex(f"{WS_TICKET_PREFIX}{ticket}", WS_TICKET_TTL_S, identity)
     return ticket
+
+
+def guest_lease_key(guest_id: int) -> str:
+    return f"chat:guest_lease:{guest_id}"
+
+
+async def set_guest_lease(username: str, guest_id: int, seconds: int) -> None:
+    await redis_client.setex(guest_lease_key(guest_id), seconds, username)
+
+
+async def clear_expired_guest(username: str, guest_id: int, group_ids: list[int]) -> None:
+    async with redis_client.pipeline() as pipe:
+        pipe.delete(guest_lease_key(guest_id), call_ring_key(username), call_busy_key(username))
+        for key in (REDIS_USERNAME_KEY, REDIS_PRESENCE_KEY, REDIS_LAST_SEEN_KEY, REDIS_APP_ONLINE_KEY):
+            pipe.hdel(key, username)
+        for group_id in group_ids:
+            pipe.srem(group_members_key(group_id), username)
+            pipe.hdel(group_online_key(group_id), username)
+        await pipe.execute()
+    _username_map.pop(username, None)
+
+
+async def clear_expired_chat(group_id: int) -> None:
+    event = sign_bus_payload({"type": "room_expired", "group_id": group_id})
+    async with redis_client.pipeline() as pipe:
+        pipe.delete(group_members_key(group_id), group_online_key(group_id), group_live_call_key(group_id))
+        pipe.publish(REDIS_CHAT_CHANNEL, event)
+        await pipe.execute()
 
 
 def group_members_key(group_id: int) -> str:
@@ -143,16 +172,16 @@ async def sync_group_membership(pairs: list[tuple[int, str]]) -> None:
         return
 
 
-async def get_online_users(group_id: int = 1) -> list[str]:
+async def get_online_users(group_id: int) -> list[str]:
     return sorted(await redis_client.hkeys(group_online_key(group_id)))
+
+
+async def get_global_online_users() -> list[str]:
+    return sorted(await redis_client.hkeys(REDIS_PRESENCE_KEY))
 
 
 def call_ring_key(username: str) -> str:
     return f"chat:call:ring:{username}"
-
-
-async def set_call_ring(username: str, event: dict, ttl: int = 40) -> None:
-    await redis_client.setex(call_ring_key(username), ttl, json.dumps(event))
 
 
 async def get_call_ring(username: str) -> dict | None:
@@ -166,41 +195,123 @@ async def get_call_ring(username: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-async def clear_call_ring(username: str) -> None:
-    await redis_client.delete(call_ring_key(username))
+def call_reference(group_id: int, call_id: str) -> str:
+    return f"{group_id}:{call_id}"
+
+
+def call_session_key(group_id: int, call_id: str) -> str:
+    return "chat:call:session:" + call_reference(group_id, call_id)
+
+
+async def begin_call(group_id: int, call_id: str, host: str, event: dict, targets: set[str]) -> str:
+    ref = call_reference(group_id, call_id)
+    keys = [call_session_key(group_id, call_id), call_busy_key(host), call_ring_key(host)]
+    args = [host, event["media"], ref, json.dumps(event)]
+    for name in sorted(targets):
+        keys.extend([call_busy_key(name), call_ring_key(name)])
+        args.append(name)
+    return await redis_client.eval(
+        """
+        if redis.call('EXISTS', KEYS[1]) == 1 then return 'duplicate' end
+        if redis.call('EXISTS', KEYS[2], KEYS[3]) ~= 0 then return 'busy' end
+        local available = 0
+        for i = 4, #KEYS, 2 do
+            if redis.call('EXISTS', KEYS[i], KEYS[i + 1]) == 0 then
+                local name = ARGV[5 + (i - 4) / 2]
+                redis.call('HSET', KEYS[1], 'invited:' .. name, '1')
+                redis.call('SET', KEYS[i], ARGV[3], 'EX', 50)
+                redis.call('SET', KEYS[i + 1], ARGV[4], 'EX', 40)
+                available = available + 1
+            end
+        end
+        if available == 0 then return 'busy' end
+        redis.call('SET', KEYS[2], ARGV[3], 'EX', 50)
+        redis.call('HSET', KEYS[1], 'host', ARGV[1], 'media', ARGV[2], 'joined:' .. ARGV[1], '1')
+        redis.call('EXPIRE', KEYS[1], 180)
+        return 'started'
+        """, len(keys), *keys, *args,
+    )
+
+
+async def get_call_session(group_id: int, call_id: str, *participants: str) -> dict[str, str]:
+    key = call_session_key(group_id, call_id)
+    fields = ["host", "media", "ended"]
+    for name in participants:
+        fields.extend([f"joined:{name}", f"invited:{name}"])
+    values = await redis_client.hmget(key, fields)
+    if values[2]:
+        return {}
+    return {field: value for field, value in zip(fields, values) if value is not None}
+
+
+async def update_call_participant(group_id: int, call_id: str, username: str, joined: bool) -> bool:
+    return bool(await redis_client.eval(
+        """
+        if redis.call('EXISTS', KEYS[1]) == 0 or redis.call('HEXISTS', KEYS[1], 'ended') == 1 then return 0 end
+        if ARGV[2] == '1' then
+            redis.call('HSET', KEYS[1], ARGV[1], '1')
+            redis.call('EXPIRE', KEYS[1], 180)
+        else
+            redis.call('HDEL', KEYS[1], ARGV[1])
+        end
+        return 1
+        """, 1, call_session_key(group_id, call_id), f"joined:{username}", "1" if joined else "0",
+    ))
+
+
+async def end_call(group_id: int, call_id: str) -> set[str]:
+    fields = await redis_client.eval(
+        """
+        if redis.call('EXISTS', KEYS[1]) == 0 or redis.call('HEXISTS', KEYS[1], 'ended') == 1 then return {} end
+        local fields = redis.call('HKEYS', KEYS[1])
+        redis.call('HSET', KEYS[1], 'ended', '1')
+        redis.call('EXPIRE', KEYS[1], 180)
+        return fields
+        """, 1, call_session_key(group_id, call_id),
+    )
+    return {key.split(":", 1)[1] for key in fields if key.startswith(("joined:", "invited:"))}
+
+
+async def clear_call_ring(username: str, group_id: int, call_id: str) -> None:
+    await redis_client.eval(
+        """
+        local raw = redis.call('GET', KEYS[1])
+        if raw then
+            local ring = cjson.decode(raw)
+            if tostring(ring.group_id) == ARGV[1] and ring.call_id == ARGV[2] then
+                redis.call('DEL', KEYS[1])
+            end
+        end
+        """, 1, call_ring_key(username), group_id, call_id,
+    )
 
 
 def call_busy_key(username: str) -> str:
     return f"chat:call:busy:{username}"
 
 
-async def set_call_busy(username: str, call_id: str, ttl: int = 50) -> None:
-    await redis_client.setex(call_busy_key(username), ttl, call_id)
+async def set_call_busy(username: str, call_id: str, ttl: int = 50) -> bool:
+    return bool(await redis_client.eval(
+        """
+        local existing = redis.call('GET', KEYS[1])
+        if existing and existing ~= ARGV[1] then return 0 end
+        redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+        return 1
+        """, 1, call_busy_key(username), call_id, ttl,
+    ))
 
 
 async def get_call_busy(username: str) -> str | None:
     return await redis_client.get(call_busy_key(username))
 
 
-async def clear_call_busy(username: str) -> None:
-    await redis_client.delete(call_busy_key(username))
-
-
-async def user_is_busy(username: str, except_call_id: str | None = None) -> bool:
-    busy = await get_call_busy(username)
-    if busy and busy != except_call_id:
-        return True
-    ring = await get_call_ring(username)
-    ring_id = ring.get("call_id") if ring else None
-    if ring_id and ring_id != except_call_id:
-        return True
-    return False
-
-
 async def clear_call_busy_if(username: str, call_id: str) -> None:
-    current = await get_call_busy(username)
-    if current == call_id:
-        await clear_call_busy(username)
+    await redis_client.eval(
+        """
+        if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+        return 0
+        """, 1, call_busy_key(username), call_id,
+    )
 
 
 def group_live_call_key(group_id: int) -> str:

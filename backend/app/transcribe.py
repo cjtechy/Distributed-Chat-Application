@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 
 MAX_AUDIO_BYTES = int(os.getenv("TRANSCRIBE_MAX_BYTES", str(5 * 1024 * 1024)))
+MAX_AUDIO_SECONDS = 90
 DEFAULT_LANGUAGE = os.getenv("TRANSCRIBE_LANGUAGE", "en-US").strip() or "en-US"
 
 _recognizer = None
@@ -23,6 +24,7 @@ def _get_recognizer():
                 "SpeechRecognition is not installed. Run: pip install 'SpeechRecognition>=3.10.0'"
             ) from exc
         _recognizer = sr.Recognizer()
+        _recognizer.operation_timeout = 15
     return _recognizer
 
 
@@ -45,7 +47,9 @@ def _transcribe_bytes(data: bytes, filename: str, language: str) -> str:
 
     try:
         with sr.AudioFile(path) as source:
-            audio = recognizer.record(source)
+            if source.DURATION > MAX_AUDIO_SECONDS:
+                raise TranscriptionError(f"Audio recordings are limited to {MAX_AUDIO_SECONDS} seconds.")
+            audio = recognizer.record(source, duration=MAX_AUDIO_SECONDS)
         try:
             text = recognizer.recognize_google(audio, language=language or DEFAULT_LANGUAGE)
         except sr.UnknownValueError as exc:

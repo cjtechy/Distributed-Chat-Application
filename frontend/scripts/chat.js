@@ -31,6 +31,12 @@
     const scrollBottomBtn = document.getElementById("scroll-bottom-btn");
     const scrollBottomCount = document.getElementById("scroll-bottom-count");
     const chatForm = document.getElementById("chat-form");
+    const legacyEncryption = window.messageEncryption;
+    const encryptionButton = document.getElementById("encryption-btn");
+    const encryptionDialog = document.getElementById("encryption-dialog");
+    const encryptionDevices = document.getElementById("encryption-devices");
+    const encryptionApprove = document.getElementById("encryption-approve");
+    const encryptionFeedback = document.getElementById("encryption-feedback");
     const messageEl = document.getElementById("message");
     const sendEl = document.getElementById("send");
     const voiceBtn = document.getElementById("voice-btn");
@@ -58,6 +64,61 @@
     let peerOnline = false;
     let peerLastSeen = "";
     let presencePollTimer = null;
+    let preparingMessage = false;
+    let reviewedDevices = [];
+
+    function encryptionRoom() {
+      return { server: API_BASE, username, id: groupId };
+    }
+
+    function decryptLegacyMessage(data) {
+      if (window.chatGuestId && !window.chatMigrateGuest) throw new Error("This is a new guest account.");
+      return legacyEncryption.decrypt(encryptionRoom(), data.username, data.message);
+    }
+
+    async function showEncryptionDevices(approved) {
+      reviewedDevices = [];
+      encryptionApprove.hidden = true;
+      encryptionDevices.replaceChildren();
+      encryptionFeedback.textContent = "Loading devices…";
+      try {
+        const encryption = await window.chatDeviceEncryption();
+        const { active, added, missing } = await encryption.directory(groupId, approved);
+        const fingerprints = await Promise.all(active.map(encryption.fingerprint));
+        active.forEach((device, index) => {
+          const name = document.createElement("b");
+          const fingerprint = document.createElement("code");
+          const isNew = added.includes(device);
+          name.textContent = device.username + (isNew ? " (new device)" : "");
+          fingerprint.textContent = fingerprints[index];
+          encryptionDevices.append(name, fingerprint);
+        });
+        reviewedDevices = added;
+        encryptionApprove.hidden = !added.length;
+        encryptionFeedback.textContent = missing.length ? "Waiting for devices from " + missing.join(", ") + "." : "";
+      } catch (error) {
+        encryptionFeedback.textContent = error.message;
+      }
+    }
+
+    function openEncryption() {
+      if (!encryptionDialog || !username || !groupId || encryptionButton.disabled || encryptionDialog.open) return;
+      encryptionDialog.showModal();
+      showEncryptionDevices();
+    }
+
+    async function decryptMessage(data) {
+      if (typeof data.message !== "string" || !data.message.startsWith("e2ee:")) return data;
+      const wireMessage = data.message;
+      try {
+        const message = wireMessage.startsWith("e2ee:v2:")
+          ? await (await window.chatDeviceEncryption()).decrypt(groupId, data.username, wireMessage)
+          : await decryptLegacyMessage(data);
+        return { ...data, message, wireMessage };
+      } catch {
+        return { ...data, message: "Encrypted message · Unreadable on this device", wireMessage, locked: true };
+      }
+    }
 
     function startPresencePoll() {
       if (presencePollTimer) return;
@@ -426,7 +487,7 @@
         }
 
         markApiOnline();
-        await resolveGroupId();
+        if (!await resolveGroupId()) return false;
         const group = await loadGroup();
         if (!group) return false;
 
@@ -891,25 +952,13 @@
     }
 
     function playUiCue(kind) {
-      if (kind === "type" && !notifyPref("typingSound", true)) return;
-      if ((kind === "rec-start" || kind === "rec-stop") && !notifyPref("voiceSound", true)) return;
+      if (!notifyPref("voiceSound", true)) return;
       unlockNotifyAudio();
       if (!notifyCtx) return;
       const run = function () {
         const now = notifyCtx.currentTime;
         const gain = notifyCtx.createGain();
         gain.connect(notifyCtx.destination);
-        if (kind === "type") {
-          gain.gain.setValueAtTime(0.09, now);
-          gain.gain.linearRampToValueAtTime(0.0001, now + 0.035);
-          const osc = notifyCtx.createOscillator();
-          osc.type = "square";
-          osc.frequency.value = 1580 + Math.random() * 280;
-          osc.connect(gain);
-          osc.start(now);
-          osc.stop(now + 0.04);
-          return;
-        }
         if (kind === "rec-start") {
           gain.gain.setValueAtTime(0.0001, now);
           gain.gain.linearRampToValueAtTime(0.24, now + 0.018);
@@ -955,6 +1004,10 @@
     }
 
     function renderMessage(data, options) {
+      if (data.call_status) {
+        renderCallLog(data);
+        return;
+      }
       const isOwn = data.username === username;
       const status = receiptStatus(data, isOwn);
       if (status === "viewed") viewedMessageIds.add(String(data.id));
@@ -969,6 +1022,7 @@
 
       row.dataset.username = data.username || "";
       row.dataset.createdAt = data.created_at || "";
+      row.wireMessage = data.wireMessage;
       row.className = `message-row ${isOwn ? "sent" : "received"}`;
       if (isPendingStatus(status)) {
         row.classList.add("pending");
@@ -978,7 +1032,7 @@
       const canEdit = isOwn && !isPendingStatus(status) && data.id && !String(data.id).startsWith("pending-");
       const actions = canEdit
         ? `<span class="actions">
-            <button type="button" class="edit-btn" data-id="${data.id}">Edit</button>
+            ${data.locked ? "" : `<button type="button" class="edit-btn" data-id="${data.id}">Edit</button>`}
             <button type="button" class="delete-btn" data-id="${data.id}">Delete</button>
           </span>`
         : "";
@@ -993,6 +1047,7 @@
           ${sender}
           <div class="text">${escapeHtml(data.message)}</div>
           <div class="meta">
+            ${!data.wireMessage && !isPendingStatus(status) ? '<span class="time">Unencrypted</span>' : ""}
             <span class="time">${formatTime(data.created_at)}</span>
             ${sendStatus}
             ${actions}
@@ -1011,6 +1066,40 @@
       updateEmptyState();
     }
 
+    function renderCallLog(data) {
+      const statuses = {
+        started: "Started",
+        answered: "Answered",
+        ended: "Ended",
+        declined: "Declined",
+        missed: "Missed",
+        canceled: "Canceled",
+        unanswered: "Missed",
+      };
+      const rowId = `message-${data.id}`;
+      let row = document.getElementById(rowId);
+      const isNew = !row;
+      if (row) {
+        const current = row.dataset.callStatus;
+        if ((current && current !== "started" && current !== "answered") ||
+            (current === "answered" && data.call_status === "started")) return;
+      } else {
+        row = document.createElement("div");
+        row.id = rowId;
+        row.className = "system-message";
+      }
+      row.dataset.callStatus = data.call_status;
+      row.textContent = [data.message, statuses[data.call_status], data.username, formatTime(data.created_at)]
+        .filter(Boolean)
+        .join(" · ");
+      if (isNew) {
+        messagesListEl.appendChild(row);
+        afterIncomingMessage({ force: stickToBottom });
+      }
+      if (data.username !== username && document.visibilityState === "visible") markRoomRead();
+      updateEmptyState();
+    }
+
     function markPending(id, status) {
       const pending = pendingMessages.get(id);
       if (!pending) return;
@@ -1019,6 +1108,7 @@
         id,
         username,
         message: pending.message,
+        wireMessage: pending.wireMessage,
         created_at: pending.created_at,
         status,
       });
@@ -1053,15 +1143,15 @@
         if (!waiting) clearPendingTimer(id);
         return;
       }
-      socket.send(JSON.stringify({ message: pending.message }));
+      socket.send(JSON.stringify({ message: pending.wireMessage }));
     }
 
     function settlePending(data) {
-      if (data.username !== username || !data.id || String(data.id).startsWith("pending-")) {
+      if (data.call_status || data.username !== username || !data.id || String(data.id).startsWith("pending-")) {
         return false;
       }
       for (const [pendingId, pending] of pendingMessages) {
-        if (pending.message !== data.message) continue;
+        if (pending.wireMessage !== data.wireMessage) continue;
         clearPendingTimer(pendingId);
         pendingMessages.delete(pendingId);
         const row = document.getElementById(`message-${pendingId}`);
@@ -1073,16 +1163,17 @@
     }
 
     function reconcilePendingFromHistory() {
-      const confirmed = [...messagesListEl.querySelectorAll(".message-row.sent:not(.pending) .text")].map(
-        (el) => el.textContent
+      const confirmed = [...messagesListEl.querySelectorAll(".message-row.sent:not(.pending)")].map(
+        (row) => row.wireMessage
       );
       for (const [id, pending] of [...pendingMessages]) {
-        const index = confirmed.lastIndexOf(pending.message);
+        const index = confirmed.lastIndexOf(pending.wireMessage);
         if (index === -1) {
           renderMessage({
             id,
             username,
             message: pending.message,
+            wireMessage: pending.wireMessage,
             created_at: pending.created_at,
             status: pending.status || "retrying",
           });
@@ -1117,6 +1208,14 @@
 
       const trimmed = newText.trim();
       if (!trimmed || trimmed === currentText) return;
+      let wireMessage;
+      try {
+        wireMessage = await (await window.chatDeviceEncryption()).encrypt(groupId, trimmed);
+      } catch (error) {
+        addSystemMessage(error.message);
+        if (error.review) openEncryption();
+        return;
+      }
 
       const response = await fetch(`${API_BASE}/messages/${messageId}`, {
         method: "PATCH",
@@ -1124,7 +1223,7 @@
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ message: trimmed }),
+        body: JSON.stringify({ message: wireMessage }),
       });
 
       const data = await response.json();
@@ -1133,7 +1232,7 @@
         return;
       }
 
-      renderMessage(data);
+      renderMessage(await decryptMessage(data));
     }
 
     async function deleteMessageById(messageId) {
@@ -1216,6 +1315,12 @@
         return;
       }
       if (data.group_id != null && Number(data.group_id) !== groupId && data.type !== "group_full" && data.type !== "presence") {
+        return;
+      }
+      if (data.type === "room_expired") {
+        manualDisconnect = true;
+        try { sessionStorage.removeItem("chat_group"); } catch {}
+        window.location.replace("/console");
         return;
       }
       if (data.type === "group_full") {
@@ -1310,6 +1415,11 @@
       const name = group && group.name ? group.name : "Group";
       const isDirect = Boolean(group && group.is_direct);
       currentIsDirect = isDirect;
+      const nextStranger = document.getElementById("next-stranger");
+      if (nextStranger) {
+        nextStranger.hidden = !window.chatGuestId || !isDirect || !group.is_stranger;
+        nextStranger.dataset.previousGroup = String(groupId);
+      }
       currentPeer = isDirect ? (group && (group.peer || group.name) ? (group.peer || group.name) : "") : "";
       peerOnline = Boolean(isDirect && group && group.online);
       peerLastSeen = isDirect && group ? (group.last_seen || group.last_at || "") : "";
@@ -1327,7 +1437,7 @@
         userAvatar.style.color = "#fff";
       }
       if (groupTagEl) {
-        groupTagEl.textContent = isDirect ? "Direct message" : (group && group.is_default ? "Default room" : "Group");
+        groupTagEl.textContent = isDirect ? "Direct message" : "Group";
       }
       if (groupBlurbEl) {
         groupBlurbEl.textContent = isDirect
@@ -1366,21 +1476,24 @@
 
     async function resolveGroupId() {
       if (groupId) return groupId;
-      try {
-        const response = await fetch(`${API_BASE}/groups`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (response.status === 401) {
-          showAuth();
-          return 0;
-        }
-        const groups = response.ok ? await response.json() : [];
-        const mine = Array.isArray(groups) ? groups.filter((group) => group.is_member && !group.is_direct) : [];
-        const community = mine.find((group) => group.is_default) || mine[0];
-        groupId = community ? Number(community.id) : 1;
-      } catch {
-        groupId = 1;
+      const response = await fetch(`${API_BASE}/groups`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (response.status === 401) {
+        showAuth();
+        return 0;
       }
+      if (!response.ok) {
+        if (response.status >= 500) markApiOffline("Connecting to server");
+        throw new Error("Could not load your groups.");
+      }
+      const groups = await response.json();
+      const group = groups.find((item) => item.is_member && !item.is_direct);
+      if (!group) {
+        window.location.replace("/console");
+        return 0;
+      }
+      groupId = Number(group.id);
       return groupId;
     }
 
@@ -1422,6 +1535,7 @@
         // Ignore storage failures in restricted browsers.
       }
       applyGroup(group);
+      if (encryptionButton) encryptionButton.disabled = false;
       startPresencePoll();
       return group;
     }
@@ -1443,7 +1557,7 @@
         }
         throw new Error("Could not load message history.");
       }
-      const history = await response.json();
+      const history = await Promise.all((await response.json()).map(decryptMessage));
       if (replace && messagesListEl) messagesListEl.innerHTML = "";
       history.forEach(function (item) {
         renderMessage(item, { silent: true });
@@ -1470,7 +1584,10 @@
         return;
       }
       try {
-        await resolveGroupId();
+        if (!await resolveGroupId()) {
+          setHistoryLoading(false);
+          return;
+        }
         const group = await loadGroup();
         if (!group) {
           setHistoryLoading(false);
@@ -1517,18 +1634,31 @@
 
       let ticket = null;
       try {
-        const response = await fetch(`${API_BASE}/ws-ticket`, {
+        const response = await fetch(`${API_BASE}/ws-ticket?group_id=${encodeURIComponent(groupId)}`, {
           credentials: "include",
           headers: { Authorization: `Bearer ${token}` },
         });
         if (response.ok) {
           const data = await response.json();
           ticket = data.ticket || null;
+        } else if (response.status === 401 || response.status === 403) {
+          if (gen !== connectGen || manualDisconnect) return;
+          stopReconnect();
+          if (response.status === 401) {
+            showAuth();
+          } else {
+            setStatus(false, "You are not a member of this chat.", "error");
+          }
+          return;
         }
       } catch {
         ticket = null;
       }
       if (gen !== connectGen || manualDisconnect) {
+        return;
+      }
+      if (!ticket) {
+        beginReconnect();
         return;
       }
 
@@ -1537,11 +1667,7 @@
 
       socket.addEventListener("open", async () => {
         if (socket !== current) return;
-        if (ticket) {
-          current.send(JSON.stringify({ type: "auth", ticket, token }));
-        } else {
-          current.send(JSON.stringify({ type: "auth", token }));
-        }
+        current.send(JSON.stringify({ type: "auth", ticket }));
         stopReconnectLoop();
         markApiOnline();
         setStatus(true);
@@ -1588,9 +1714,13 @@
         }
       });
 
+      let receive = Promise.resolve();
       socket.addEventListener("message", (event) => {
-        const data = JSON.parse(event.data);
-        handleSocketMessage(data);
+        receive = receive.then(async () => {
+          if (socket !== current) return;
+          const data = await decryptMessage(JSON.parse(event.data));
+          if (socket === current) handleSocketMessage(data);
+        }).catch(() => addSystemMessage("Could not read a chat event."));
       });
     }
 
@@ -1613,7 +1743,6 @@
     if (messageEl) messageEl.addEventListener("input", () => {
       sendTypingSignal();
       syncComposeButtons();
-      if (notifyPref("typingSound", true)) playUiCue("type");
     });
 
     let mediaRecorder = null;
@@ -1655,7 +1784,7 @@
       voiceBtn.classList.toggle("recording", active);
       voiceBtn.disabled = voiceBusy && !active;
       voiceBtn.setAttribute("aria-pressed", active ? "true" : "false");
-      voiceBtn.setAttribute("aria-label", active ? "Stop recording" : "Record voice message");
+      voiceBtn.setAttribute("aria-label", active ? "Stop recording" : "Record audio for server transcription");
       if (active && !was) {
         playUiCue("rec-start");
         if (notifyPref("vibrate", true) && navigator.vibrate) navigator.vibrate(30);
@@ -1920,20 +2049,44 @@
       }
     });
 
-    if (chatForm) chatForm.addEventListener("submit", (event) => {
-      event.preventDefault();
-      const message = messageEl.value.trim();
-      if (!message) return;
+    if (encryptionDialog) {
+      encryptionButton.addEventListener("click", openEncryption);
+      encryptionApprove.addEventListener("click", async () => {
+        await showEncryptionDevices(reviewedDevices);
+        loadHistory().catch((error) => addSystemMessage(error.message));
+      });
+    }
 
+    if (chatForm) chatForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const draft = messageEl.value;
+      const message = draft.trim();
+      if (!message || preparingMessage || !token || !username || !groupId || encryptionButton?.disabled) return;
+      const room = encryptionRoom();
+      const session = token;
+      preparingMessage = true;
+      let wireMessage;
+      try {
+        wireMessage = await (await window.chatDeviceEncryption()).encrypt(room.id, message);
+      } catch (error) {
+        addSystemMessage(error.message);
+        if (error.review) openEncryption();
+        return;
+      } finally {
+        preparingMessage = false;
+      }
+
+      if (session !== token || room.username !== username || room.id !== groupId) return;
       pendingSeq += 1;
       const id = `pending-${Date.now()}-${pendingSeq}`;
       pendingMessages.set(id, {
         message,
+        wireMessage,
         created_at: new Date().toISOString(),
         status: "sending",
         timer: null,
       });
-      messageEl.value = "";
+      if (messageEl.value === draft) messageEl.value = "";
       syncComposeButtons();
       messageEl.focus();
       sendPending(id);

@@ -411,51 +411,6 @@ body.console-chat .console-main {
   margin-top: 6px;
 }
 
-.settings-hero #settings-email {
-  color: var(--text3);
-  font-size: 0.92rem;
-  word-break: break-all;
-}
-
-.settings-email-input {
-  width: 100%;
-  margin-top: 6px;
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--line, rgba(255,255,255,0.12));
-  color: inherit;
-  font: inherit;
-  font-size: 0.95rem;
-  padding: 4px 0 8px;
-  outline: none;
-}
-
-.settings-email-input:focus {
-  border-bottom-color: #00e5c3;
-}
-
-.settings-email-status {
-  margin: 8px 6px 0;
-  min-height: 1.2em;
-  color: var(--text3);
-  font-size: 0.85rem;
-}
-
-.settings-email-save {
-  appearance: none;
-  -webkit-appearance: none;
-  width: 100%;
-  margin: 8px 0 8px;
-  border: 0;
-  border-radius: 16px;
-  background: var(--bg3);
-  color: #00e5c3;
-  font: inherit;
-  font-weight: 700;
-  padding: 14px 16px;
-  cursor: pointer;
-}
-
 .settings-list {
   display: flex;
   flex-direction: column;
@@ -1245,6 +1200,62 @@ body.console-chat .console-main {
   gap: 8px;
 }
 
+.conversation-dialog {
+  position: fixed;
+  width: min(420px, calc(100% - 24px));
+  margin: auto;
+  border: 0;
+  border-radius: 24px;
+  color: var(--text);
+}
+
+.conversation-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.58);
+}
+
+.conversation-dialog .app-dialog-actions {
+  flex-wrap: wrap;
+}
+
+.stranger-search-retry[hidden] {
+  display: none;
+}
+
+.conversation-dialog[open] .stranger-search-status.is-searching {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.conversation-dialog[open] .stranger-search-status.is-searching::before {
+  content: "";
+  flex: 0 0 18px;
+  height: 18px;
+  border: 2px solid var(--border2);
+  border-top-color: var(--sky);
+  border-right-color: var(--sky);
+  border-radius: 50%;
+  animation: stranger-search-spin 0.9s linear infinite;
+}
+
+@keyframes stranger-search-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conversation-dialog[open] .stranger-search-status.is-searching::before {
+    animation: none;
+  }
+}
+
+.stranger-actions .btn-ghost {
+  margin: 0 12px 8px;
+}
+
+.stranger-actions [hidden] {
+  display: none;
+}
+
 .app-dialog .btn-danger {
   display: inline-flex;
   align-items: center;
@@ -1758,7 +1769,6 @@ body.in-call .console-nav {
 
   body:not(.console-chat):not(.console-home) .btn-primary,
   body:not(.console-chat):not(.console-home) .btn-ghost,
-  body:not(.console-chat):not(.console-home) .settings-email-save,
   body:not(.console-chat):not(.console-home) .settings-logout {
     border-radius: 8px;
   }
@@ -1942,46 +1952,6 @@ body.in-call .console-nav {
     background-size: 20px 20px;
   }
 
-  .console-preview-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 58px;
-    padding: 10px 16px;
-    background: #121212;
-    border-bottom: 1px solid var(--console-line);
-  }
-
-  .console-preview-status {
-    display: inline-flex;
-    align-items: center;
-    gap: 7px;
-    color: var(--sky);
-    font-size: 0.78rem;
-    font-weight: 700;
-  }
-
-  .console-preview-status span {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: var(--sky);
-    box-shadow: 0 0 0 3px rgba(0, 229, 195, 0.13);
-  }
-
-  .console-preview-actions {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-  }
-
-  .console-preview-actions span {
-    width: 18px;
-    height: 18px;
-    border-radius: 50%;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-  }
-
   .console-preview-body {
     position: relative;
     flex: 1;
@@ -2005,6 +1975,19 @@ body.in-call .console-nav {
     color: var(--text);
     font-size: 1.2rem;
     font-weight: 800;
+  }
+
+  .console-preview-community {
+    max-width: 30ch;
+    text-align: center;
+    font-size: 0.9rem;
+    overflow-wrap: anywhere;
+  }
+
+  .console-preview-community a {
+    color: var(--sky);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
   }
 
   .console-preview-mark {
@@ -2257,7 +2240,6 @@ body.in-call .console-nav {
 
   body:not(.console-chat) .btn-primary,
   body:not(.console-chat) .btn-ghost,
-  body:not(.console-chat) .settings-email-save,
   body:not(.console-chat) .settings-logout {
     border-radius: 8px;
   }

@@ -58,7 +58,7 @@
             });
         });
       }
-      var snippet = group.is_default ? "Default room" : ((group.member_count || 0) + " members");
+      var snippet = (group.member_count || 0) + " members";
       return window.chatUi.threadRow({
         id: mine ? group.id : null,
         name: group.name,
@@ -85,7 +85,7 @@
 
     var meta = document.createElement("p");
     var members = group.member_count === 1 ? "1 member" : (group.member_count || 0) + " members";
-    var owner = group.is_default ? "Default room" : "Created by " + (group.created_by || "someone");
+    var owner = "Created by " + (group.created_by || "someone");
     meta.textContent = owner + " · " + members;
     article.appendChild(meta);
 

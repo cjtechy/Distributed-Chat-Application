@@ -37,10 +37,13 @@ decode_claims(HeaderB64, PayloadB64) ->
         Alg = maps:get(<<"alg">>, Header, undefined),
         Sub = maps:get(<<"sub">>, Payload, undefined),
         Exp = maps:get(<<"exp">>, Payload, 0),
+        GuestId = maps:get(<<"guest_id">>, Payload, undefined),
+        IsAdmin = maps:get(<<"admin">>, Payload, false),
         Now = erlang:system_time(second),
         case {Alg, Sub, is_integer(Exp) andalso Exp > Now} of
-            {<<"HS256">>, Username, true} when is_binary(Username), Username =/= <<>> ->
-                {ok, Username};
+            {<<"HS256">>, Username, true} when is_binary(Username), Username =/= <<>>,
+                    (IsAdmin =:= true orelse is_integer(GuestId)) ->
+                {ok, Username, GuestId};
             _ ->
                 {error, invalid_claims}
         end

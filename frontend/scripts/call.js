@@ -16,6 +16,7 @@
     opts: null,
     iceServers: [{ urls: ["stun:stun.l.google.com:19302"] }],
     mode: "p2p",
+    videoCallsEnabled: true,
     callId: null,
     media: "video",
     role: null,
@@ -163,6 +164,16 @@
     return (state.opts && state.opts.getGroupId && state.opts.getGroupId()) || 0;
   }
 
+  function keepActiveCall() {
+    const overlay = el("call-overlay");
+    const room = activeGroupId();
+    if (!overlay || overlay.hidden || overlay.dataset.kind !== "active" || !state.callId || !room || !token()) return;
+    fetch(`${apiBase()}/groups/${room}/call-activity?call_id=${encodeURIComponent(state.callId)}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token()}` },
+    }).catch(() => {});
+  }
+
   function activeGroupId() {
     return Number(
       (state.incoming && state.incoming.group_id) || state.groupId || groupId() || 0
@@ -182,10 +193,24 @@
   }
 
   function setCallButtonsEnabled(enabled) {
-    ["video-call-btn", "audio-call-btn"].forEach((id) => {
-      const btn = el(id);
-      if (btn) btn.disabled = !enabled;
-    });
+    const video = el("video-call-btn");
+    if (video) {
+      video.hidden = !state.videoCallsEnabled;
+      video.disabled = !enabled || !state.videoCallsEnabled;
+    }
+    const audio = el("audio-call-btn");
+    if (audio) audio.disabled = !enabled;
+  }
+
+  function applyVideoCallPolicy(enabled) {
+    if (typeof enabled !== "boolean" || enabled === state.videoCallsEnabled) return;
+    state.videoCallsEnabled = enabled;
+    if (!enabled) {
+      if (state.pendingAccept?.media !== "audio") state.pendingAccept = null;
+      if (state.callId && state.media !== "audio") hangup();
+      else if (state.incoming && state.incoming.media !== "audio") rejectIncoming();
+    }
+    setCallButtonsEnabled(!state.callId && !state.incoming);
   }
 
   function show(node, visible) {
@@ -217,8 +242,8 @@
       if (!sameOutgoing && !sameIncoming) return;
       const status = el("call-ring-status");
       if (status) status.textContent = "No answer";
-      if (sameIncoming) rejectIncoming();
-      else hangup();
+      if (sameIncoming) rejectIncoming(true);
+      else hangup(true);
     }, CALL_RING_TIMEOUT_MS);
   }
 
@@ -439,6 +464,7 @@
       });
       if (!response.ok) return;
       const data = await response.json();
+      applyVideoCallPolicy(data.video_calls_enabled);
       if (Array.isArray(data.iceServers) && data.iceServers.length) {
         state.iceServers = data.iceServers;
       }
@@ -494,10 +520,11 @@
 
   async function resetCall() {
     const callId = state.callId;
+    const room = activeGroupId();
     closeAllPeers();
     stopLocal();
     if (state.mode === "sfu" && callId && apiBase() && token()) {
-      fetch(`${apiBase()}/webrtc/sfu/${encodeURIComponent(callId)}/leave`, {
+      fetch(`${apiBase()}/webrtc/sfu/${encodeURIComponent(callId)}/leave?group_id=${encodeURIComponent(room)}`, {
         method: "POST",
         headers: { Authorization: `Bearer ${token()}` },
       }).catch(() => {});
@@ -665,7 +692,7 @@
     const answer = await state.sfuPc.createAnswer();
     await state.sfuPc.setLocalDescription(answer);
     await waitIceComplete(state.sfuPc);
-    await fetch(`${apiBase()}/webrtc/sfu/${encodeURIComponent(state.callId)}/answer`, {
+    await fetch(`${apiBase()}/webrtc/sfu/${encodeURIComponent(state.callId)}/answer?group_id=${encodeURIComponent(activeGroupId())}`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${token()}`,
@@ -700,7 +727,7 @@
   }
 
   async function startCall(media) {
-    if (state.callId || state.incoming) return;
+    if (state.callId || state.incoming || (media === "video" && !state.videoCallsEnabled)) return;
     ensureOverlay();
     state.media = media;
     state.role = "caller";
@@ -711,8 +738,9 @@
     showRing("out", name, "Calling...", false);
     setCallButtonsEnabled(false);
     armRingTimeout(state.callId);
+    const callId = state.callId;
     const online = await isCalleeOnline();
-    if (!state.callId || state.role !== "caller") return;
+    if (state.callId !== callId || state.role !== "caller") return;
     const ring = el("call-ring");
     const ringStatus = el("call-ring-status");
     if (online) {
@@ -729,6 +757,7 @@
       media,
       to: peerName() || undefined,
     });
+    if (state.callId !== callId) return;
     if (result.data && result.data.busy) {
       if (ringStatus) ringStatus.textContent = "Busy";
       if (ring) ring.classList.remove("is-ringing");
@@ -741,13 +770,18 @@
       return;
     }
     if (!result.ok) {
-      if (ringStatus) ringStatus.textContent = "Could not reach them. Try again.";
+      if (ringStatus) ringStatus.textContent = result.data.detail || "Could not reach them. Try again.";
       if (ring) ring.classList.remove("is-ringing");
       stopRingtone();
       return;
     }
     try {
-      state.localStream = await getLocalStream(media);
+      const stream = await getLocalStream(media);
+      if (state.callId !== callId) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      state.localStream = stream;
       attachLocalVideo();
     } catch {
       const status = el("call-ring-status");
@@ -757,7 +791,7 @@
 
   async function acceptIncoming() {
     const invite = state.incoming;
-    if (!invite) return;
+    if (!invite || (!state.videoCallsEnabled && invite.media !== "audio")) return;
     const current = Number(groupId() || 0);
     const target = Number(invite.group_id || 0);
     if (target && current !== target) {
@@ -770,7 +804,12 @@
     }
     if (!state.localStream) {
       try {
-        state.localStream = await getLocalStream(invite.media || "video");
+        const stream = await getLocalStream(invite.media || "video");
+        if (state.incoming !== invite) {
+          stream.getTracks().forEach((track) => track.stop());
+          return;
+        }
+        state.localStream = stream;
       } catch {
         const status = el("call-ring-status");
         if (status) status.textContent = "Allow camera and microphone to join.";
@@ -785,7 +824,14 @@
     state.incoming = null;
     attachLocalVideo();
     showLive(invite.from || "Call", "Connecting…");
-    send({ type: CALL_TYPES.accept, call_id: state.callId, to: invite.from, group_id: invite.group_id });
+    const accepted = await postSignal({ type: CALL_TYPES.accept, call_id: state.callId, to: invite.from, group_id: invite.group_id });
+    if (state.callId !== invite.call_id) return;
+    if (!accepted.ok) {
+      await resetCall();
+      showRing("in", invite.from || "Call", accepted.data.detail || "Could not join the call.", false);
+      show(el("call-accept"), false);
+      return;
+    }
     if (state.mode === "sfu") {
       try {
         await joinSfu();
@@ -823,11 +869,17 @@
     }
   }
 
-  function rejectIncoming() {
+  function rejectIncoming(timedOut) {
     clearRingTimeout();
     const invite = state.incoming;
     if (invite) {
-      send({ type: CALL_TYPES.reject, call_id: invite.call_id, to: invite.from, group_id: invite.group_id });
+      send({
+        type: CALL_TYPES.reject,
+        call_id: invite.call_id,
+        to: invite.from,
+        group_id: invite.group_id,
+        timed_out: timedOut === true,
+      });
     }
     state.incoming = null;
     stopRingtone();
@@ -835,7 +887,7 @@
     show(el("call-ring"), false);
   }
 
-  function hangup() {
+  function hangup(timedOut) {
     if (state.callId) {
       const isGroup = !peerName();
       send({
@@ -843,6 +895,7 @@
         call_id: state.callId,
         to: peerName() || undefined,
         scope: isGroup && state.role === "caller" ? "all" : "leave",
+        timed_out: timedOut === true,
       });
     }
     resetCall();
@@ -856,7 +909,10 @@
     const oldId = state.callId;
     const peer = invite.from;
     if (oldId) {
-      send({ type: CALL_TYPES.hangup, call_id: oldId, to: peer, group_id: invite.group_id });
+      send({
+        type: CALL_TYPES.hangup, call_id: oldId, to: peerName() ? peer : undefined,
+        scope: peerName() ? "leave" : "all", group_id: invite.group_id,
+      });
     }
     state.callId = null;
     state.role = null;
@@ -978,6 +1034,7 @@
     if (data.from === username() && data.type !== CALL_TYPES.sfuOffer) return true;
 
     if (data.type === CALL_TYPES.invite) {
+      if (!state.videoCallsEnabled && data.media !== "audio") return true;
       if (state.incoming && state.incoming.call_id === data.call_id) return true;
       if (state.callId && state.role === "caller") {
         return resolveSimultaneousInvite(data);
@@ -1063,7 +1120,7 @@
   }
 
   function joinLive(live) {
-    if (!live || !live.call_id) return;
+    if (!live || !live.call_id || (!state.videoCallsEnabled && live.media !== "audio")) return;
     state.incoming = {
       type: CALL_TYPES.invite,
       call_id: live.call_id,
@@ -1086,6 +1143,7 @@
       });
       if (!response.ok) return;
       const data = await response.json();
+      applyVideoCallPolicy(data.video_calls_enabled);
       emitLive(Array.isArray(data.calls) ? data.calls : []);
     } catch {
       // Keep polling quietly.
@@ -1152,6 +1210,7 @@
         pollLive();
         state.pollTimer = setInterval(pollInbox, 800);
         state.liveTimer = setInterval(pollLive, 2500);
+        setInterval(keepActiveCall, 30000);
         document.addEventListener("visibilitychange", () => {
           if (!document.hidden) {
             pollInbox();

@@ -13,6 +13,15 @@ CALL_SIGNAL_TYPES = {
 }
 
 
+def sdp_has_video(sdp: str) -> bool:
+    for line in sdp.splitlines():
+        fields = line.split()
+        if fields and fields[0] == "m=video":
+            if len(fields) < 2 or fields[1].split("/", 1)[0] != "0":
+                return True
+    return False
+
+
 def ice_servers() -> list[dict]:
     servers: list[dict] = [{"urls": ["stun:stun.l.google.com:19302"]}]
     extra = os.getenv("STUN_URLS", "").strip()

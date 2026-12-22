@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin — Distributed Chat</title>
+  <link rel="stylesheet" href="/assets/auth.css?v=image-captcha">
+  <link rel="stylesheet" href="/assets/console.css?v=layout">
+  <link rel="stylesheet" href="/assets/admin.css?v=dashboard-layout">
+</head>
+<body class="admin-auth">
+  <a class="skip-link" href="#login-username">Skip to admin sign in</a>
+
+  <div id="login-panel" class="auth-page">
+    <aside class="auth-visual">
+      <a class="auth-brand" href="/">
+        <span class="auth-brand-mark" aria-hidden="true">💬</span>
+        Distributed Chat
+      </a>
+      <div class="auth-visual-copy">
+        <span class="tag"><span class="tag-dot" aria-hidden="true"></span> Admin</span>
+        <h2>Keep the community running.</h2>
+        <p>Sign in with an admin account to manage members, messages, and room health.</p>
+      </div>
+      <div class="auth-preview" aria-hidden="true">
+        <div class="auth-preview-bar">
+          <span class="dot" style="background:#E85A5A"></span>
+          <span class="dot" style="background:#F0A030"></span>
+          <span class="dot" style="background:#3DCC8E"></span>
+          <span>Health</span>
+        </div>
+        <div class="auth-preview-body">
+          <div class="bubble them"><div class="who">System</div>Postgres and Redis are up.</div>
+          <div class="bubble you">12 members online in Community.</div>
+        </div>
+      </div>
+      <ul class="auth-points">
+        <li>
+          <svg width="16" height="16" fill="none" stroke-width="2.4" stroke-linecap="round" viewBox="0 0 16 16" aria-hidden="true"><polyline points="2,8 6,12 14,4"/></svg>
+          Promote or remove members
+        </li>
+        <li>
+          <svg width="16" height="16" fill="none" stroke-width="2.4" stroke-linecap="round" viewBox="0 0 16 16" aria-hidden="true"><polyline points="2,8 6,12 14,4"/></svg>
+          Delete messages when needed
+        </li>
+        <li>
+          <svg width="16" height="16" fill="none" stroke-width="2.4" stroke-linecap="round" viewBox="0 0 16 16" aria-hidden="true"><polyline points="2,8 6,12 14,4"/></svg>
+          See who is online and whether services are up
+        </li>
+      </ul>
+    </aside>
+    <main class="auth-panel">
+      <div class="auth-card">
+        <nav class="auth-switch" aria-label="Account">
+          <a href="/console/admin" aria-current="page">Admin</a>
+          <a href="/auth/login?next=/console">Continue as a guest</a>
+        </nav>
+        <h1>Admin sign in</h1>
+        <p class="lead">Use an admin username and password. This stays on the admin portal.</p>
+        <div id="auth-error" class="auth-error" role="alert"></div>
+        <form id="login-form" novalidate>
+          <div class="field">
+            <div class="field-head">
+              <label for="login-username">Username</label>
+            </div>
+            <div class="input-wrap">
+              <input id="login-username" name="username" type="text" autocomplete="username" spellcheck="false" autocapitalize="off" maxlength="32" required autofocus>
+            </div>
+          </div>
+          <div class="field">
+            <div class="field-head">
+              <label for="login-password">Password</label>
+            </div>
+            <div class="input-wrap">
+              <input id="login-password" class="has-toggle" name="password" type="password" autocomplete="current-password" required>
+              <button class="toggle-secret" type="button" data-toggle-password aria-controls="login-password" aria-pressed="false">Show</button>
+            </div>
+          </div>
+          <div class="auth-captcha field">
+            <img id="signin-captcha-image" alt="CAPTCHA challenge image" width="260" height="80" hidden>
+            <label for="signin-captcha-answer">Enter the characters in the image</label>
+            <input id="signin-captcha-answer" type="text" maxlength="6" autocomplete="off" autocapitalize="characters" spellcheck="false" disabled>
+            <button id="signin-captcha-refresh" class="auth-captcha-refresh" type="button">New image</button>
+            <div id="signin-captcha-status" class="auth-captcha-status" role="status"></div>
+          </div>
+          <button class="btn-auth" type="submit">
+            <span class="btn-label">Sign in</span>
+          </button>
+        </form>
+        <a class="auth-home" href="/">← Back to home</a>
+      </div>
+    </main>
+  </div>
+
+  <div id="dashboard" class="admin-page hidden">
+    <a class="skip-link" href="#admin-main">Skip to dashboard content</a>
+    <aside class="admin-sidebar">
+      <a class="admin-brand" href="/console/admin">
+        <span class="admin-brand-mark" aria-hidden="true">C</span>
+        <span>Distributed Chat</span>
+      </a>
+      <nav class="admin-nav" aria-label="Admin dashboard">
+        <a href="#overview" data-admin-view="overview" aria-current="page">Overview</a>
+        <a href="#moderation" data-admin-view="moderation">Moderation</a>
+        <a href="#settings" data-admin-view="settings">Settings</a>
+      </nav>
+      <div class="admin-account">
+        <span class="admin-avatar" id="rail-avatar" aria-hidden="true">?</span>
+        <span class="admin-account-name" id="console-username"></span>
+        <button class="btn-ghost" id="console-logout" type="button">Log out</button>
+      </div>
+    </aside>
+
+    <main id="admin-main" class="admin-main" tabindex="-1">
+      <header class="admin-header">
+        <h1>Admin dashboard</h1>
+        <a class="btn-ghost" href="/console">Open chat app</a>
+      </header>
+      <p class="admin-alert" id="admin-dashboard-error" role="alert" hidden></p>
+
+      <section id="admin-view-overview" class="admin-view" aria-labelledby="admin-overview-title">
+        <h2 id="admin-overview-title">Overview</h2>
+        <div class="stat-grid" id="stats" role="group" aria-label="Platform totals"></div>
+
+        <article class="admin-feature">
+          <div>
+            <h3>Active chats</h3>
+            <p>Review message and call activity, delete messages, or end a direct chat.</p>
+          </div>
+          <button id="open-admin-chats" class="admin-primary" type="button">View active chats</button>
+        </article>
+
+        <div class="admin-grid admin-overview-grid">
+          <article class="admin-card">
+            <h3>System health</h3>
+            <p class="health" id="health">Checking…</p>
+          </article>
+          <article class="admin-card">
+            <h3>Online now</h3>
+            <ul class="online-pills" id="online"></ul>
+          </article>
+        </div>
+      </section>
+
+      <section id="admin-view-moderation" class="admin-view" aria-labelledby="admin-moderation-title" hidden>
+        <h2 id="admin-moderation-title">Moderation</h2>
+        <div class="admin-grid admin-moderation-grid">
+          <article class="admin-card admin-panel">
+            <h3>Members</h3>
+            <div id="members"></div>
+          </article>
+          <article class="admin-card admin-panel">
+            <h3>Recent messages</h3>
+            <div id="messages"></div>
+          </article>
+        </div>
+      </section>
+
+      <section id="admin-view-settings" class="admin-view" aria-labelledby="admin-settings-title" hidden>
+        <h2 id="admin-settings-title">Settings</h2>
+        <div class="admin-grid admin-settings-grid">
+          <article class="admin-card">
+            <h3>Calls</h3>
+            <label class="admin-setting">
+              <span>Allow video calls</span>
+              <input id="admin-video-calls" type="checkbox" disabled>
+            </label>
+            <p id="admin-video-calls-status" class="admin-feedback" role="status"></p>
+          </article>
+          <article class="admin-card" id="admin-password-action" hidden>
+            <h3>Account</h3>
+            <button class="btn-ghost admin-setting-button" id="open-admin-password" type="button">Change password</button>
+          </article>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <dialog id="admin-chats-dialog" class="app-dialog-sheet conversation-dialog" aria-labelledby="admin-chats-title">
+    <h2 id="admin-chats-title">Active chats</h2>
+    <p id="admin-chats-summary" hidden></p>
+    <p id="admin-chats-status" role="status"></p>
+    <fieldset id="admin-chats-controls">
+      <div id="admin-chats-content"></div>
+      <div class="app-dialog-actions">
+        <button id="admin-chats-back" class="btn-ghost" type="button" hidden>All active chats</button>
+        <button id="admin-chats-refresh" class="btn-ghost" type="button">Refresh</button>
+        <button id="admin-chats-older" class="btn-ghost" type="button" hidden>Older</button>
+        <button id="admin-end-pair" class="btn-danger" type="button" hidden>End direct chat</button>
+        <form method="dialog"><button class="btn-ghost" type="submit">Close</button></form>
+      </div>
+    </fieldset>
+  </dialog>
+
+  <dialog id="admin-password-dialog" class="app-dialog-sheet conversation-dialog" aria-labelledby="admin-password-title">
+    <h2 id="admin-password-title">Change password</h2>
+    <form id="admin-password-form" method="post">
+      <div class="field">
+        <label for="admin-current-password">Current password</label>
+        <input id="admin-current-password" type="password" autocomplete="current-password" required autofocus>
+      </div>
+      <div class="field">
+        <label for="admin-new-password">New password</label>
+        <input id="admin-new-password" type="password" autocomplete="new-password" required minlength="15" aria-describedby="admin-password-hint">
+        <p id="admin-password-hint">Use at least 15 characters and at most 72 bytes.</p>
+      </div>
+      <div class="field">
+        <label for="admin-confirm-password">Confirm new password</label>
+        <input id="admin-confirm-password" type="password" autocomplete="new-password" required minlength="15">
+      </div>
+      <p id="admin-password-status" role="status"></p>
+      <div class="app-dialog-actions">
+        <button class="btn-ghost" id="close-admin-password" type="button">Close</button>
+        <button class="btn-ghost" type="submit">Save password</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/config.js"></script>
+  <script src="/scripts/http.js"></script>
+  <script src="/scripts/console.js?v=admin-session"></script>
+  <script src="/scripts/captcha.js?v=image"></script>
+  <script src="/scripts/admin.js?v=admin-session"></script>
+</body>
+</html>

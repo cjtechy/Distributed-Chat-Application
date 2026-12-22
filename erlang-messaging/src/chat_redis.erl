@@ -1,7 +1,7 @@
 -module(chat_redis).
 -behaviour(gen_server).
 
--export([start_link/0, publish/2, mark_online/1, mark_online/2, mark_offline/1, mark_offline/2, online_users/0, is_member/2, consume_ticket/1]).
+-export([start_link/0, publish/2, mark_online/1, mark_online/2, mark_offline/1, mark_offline/2, online_users/0, is_member/2, consume_ticket/1, guest_active/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2, code_change/3]).
 
 start_link() ->
@@ -27,6 +27,9 @@ online_users() ->
 
 is_member(GroupId, Username) ->
     gen_server:call(?MODULE, {is_member, GroupId, Username}).
+
+guest_active(Username, GuestId) ->
+    gen_server:call(?MODULE, {guest_active, Username, GuestId}).
 
 consume_ticket(Ticket) when is_binary(Ticket), Ticket =/= <<>> ->
     gen_server:call(?MODULE, {consume_ticket, Ticket});
@@ -78,8 +81,11 @@ handle_call({is_member, GroupId, Username}, _From, #{conn := Conn} = State) ->
         {ok, 1} -> {reply, true, State};
         _ -> {reply, false, State}
     end;
+handle_call({guest_active, Username, GuestId}, _From, #{conn := Conn} = State) ->
+    Key = <<"chat:guest_lease:", (integer_to_binary(GuestId))/binary>>,
+    {reply, eredis:q(Conn, ["GET", Key]) =:= {ok, Username}, State};
 handle_call({consume_ticket, Ticket}, _From, #{conn := Conn} = State) ->
-    Key = <<"chat:ws_ticket:", Ticket/binary>>,
+    Key = <<"chat:ws_ticket:v2:", Ticket/binary>>,
     case eredis:q(Conn, ["GET", Key]) of
         {ok, Username} when is_binary(Username), Username =/= <<>> ->
             eredis:q(Conn, ["DEL", Key]),

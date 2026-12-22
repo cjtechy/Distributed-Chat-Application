@@ -2,17 +2,20 @@ import hashlib
 import hmac
 import json
 import os
-import time
-from collections import defaultdict, deque
 from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import HTTPException, Request, Response
+from redis.exceptions import RedisError
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=True)
 
 SECRET_KEY = os.getenv("SECRET_KEY", "")
 SESSION_COOKIE = "dc_session"
+ADMIN_COOKIE = "dc_admin_session"
+ADMIN_SESSION_SECONDS = 3600
 MIN_SECRET_BYTES = 32
 MESSAGE_MAX_LENGTH = 4000
 
@@ -80,26 +83,87 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(SESSION_COOKIE, path="/")
 
 
-class RateLimiter:
-    def __init__(self) -> None:
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
+def set_admin_cookie(response: Response, token: str, request: Request) -> None:
+    secure = request.url.scheme == "https" or os.getenv("COOKIE_SECURE", "1").lower() in {"1", "true", "yes"}
+    same_site = "none" if secure and os.getenv("ADMIN_COOKIE_CROSS_SITE") == "1" else "lax"
+    response.set_cookie(
+        ADMIN_COOKIE, token, max_age=ADMIN_SESSION_SECONDS, httponly=True,
+        secure=secure, samesite=same_site, path="/v1",
+    )
 
-    def check(self, request: Request, bucket: str, limit: int, window_s: int) -> None:
+
+def clear_admin_cookie(response: Response) -> None:
+    response.delete_cookie(ADMIN_COOKIE, path="/v1")
+
+
+class RequestBodyLimit:
+    def __init__(self, app: ASGIApp, *, audio_limit: int, json_limit: int):
+        self.app = app
+        self.audio_limit = audio_limit
+        self.json_limit = json_limit
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH", "DELETE"}:
+            await self.app(scope, receive, send)
+            return
+        limit = self.audio_limit if scope["path"] == "/v1/transcribe" else self.json_limit
+        body = bytearray()
+        headers = dict(scope["headers"])
+        try:
+            declared_size = int(headers.get(b"content-length", b"0"))
+        except ValueError:
+            await JSONResponse({"detail": "Invalid Content-Length."}, status_code=400)(scope, receive, send)
+            return
+        # Bound the stream before FastAPI parses JSON or multipart form data.
+        while declared_size <= limit:
+            event = await receive()
+            if event["type"] == "http.disconnect":
+                return
+            chunk = event.get("body", b"")
+            if len(body) + len(chunk) > limit:
+                break
+            body.extend(chunk)
+            if not event.get("more_body"):
+                async def replay():
+                    nonlocal body
+                    if body is None:
+                        return await receive()
+                    payload = bytes(body)
+                    body = None
+                    return {"type": "http.request", "body": payload, "more_body": False}
+
+                await self.app(scope, replay, send)
+                return
+        await JSONResponse({"detail": "Request body is too large."}, status_code=413)(scope, receive, send)
+
+
+class RateLimiter:
+    async def check(self, request: Request, bucket: str, limit: int, window_s: int, subject: str | None = None) -> None:
         if os.getenv("AUTH_RATE_LIMIT", "1").lower() in {"0", "false", "off", "no"}:
             return
         ip = request.client.host if request.client else "unknown"
         loopback = ip in {"127.0.0.1", "::1", "localhost"}
-        if loopback and os.getenv("AUTH_RATE_LIMIT_LOCAL", "0").lower() not in {"1", "true", "yes"}:
+        if loopback and os.getenv("AUTH_RATE_LIMIT_LOCAL", "1").lower() in {"0", "false", "off", "no"}:
             return
-        key = f"{bucket}:{ip}"
-        now = time.monotonic()
-        q = self._hits[key]
-        cutoff = now - window_s
-        while q and q[0] < cutoff:
-            q.popleft()
-        if len(q) >= limit:
-            raise HTTPException(status_code=429, detail="Too many attempts. Try again shortly.")
-        q.append(now)
+        from app.redis import redis_client
+
+        key = f"chat:rate:{bucket}:" + (f"user:{subject}" if subject else f"ip:{ip}")
+        try:
+            hits, ttl = await redis_client.eval(
+                """
+                local count = redis.call('INCR', KEYS[1])
+                if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
+                return {count, redis.call('TTL', KEYS[1])}
+                """,
+                1, key, window_s,
+            )
+        except RedisError as exc:
+            raise HTTPException(status_code=503, detail="Service temporarily unavailable.") from exc
+        if hits > limit:
+            raise HTTPException(
+                status_code=429, detail="Too many attempts. Try again shortly.",
+                headers={"Retry-After": str(max(1, ttl))},
+            )
 
 
 rate_limiter = RateLimiter()

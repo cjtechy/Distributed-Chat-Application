@@ -324,12 +324,15 @@
   if (searchInput) {
     searchInput.addEventListener("input", paint);
   }
-  if (fab) {
-    fab.addEventListener("click", function () {
-      setView("people");
-      var input = document.getElementById("direct-username");
-      if (input) input.focus();
-    });
+  function startDirectChat() {
+    setView("people");
+    var input = document.getElementById("direct-username");
+    if (input) input.focus();
+  }
+
+  if (fab) fab.addEventListener("click", startDirectChat);
+  if (window.location.hash === "#direct-username") {
+    startDirectChat();
   }
 
   loadDirectPage();

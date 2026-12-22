@@ -3,22 +3,25 @@ Load test the REST API with Locust.
 
 Run from the repo root (Erlang must be running on WS_HOST, default ws://127.0.0.1:8080):
   pip install -r test/requirements.txt
-  locust -f test/locustfile.py --host=http://127.0.0.1:8000
-  WS_HOST=ws://127.0.0.1:8080 locust -f test/locustfile.py --host=http://127.0.0.1:8000 --headless
+  LOAD_GROUP_ID=<test-group-id> locust -f test/locustfile.py --host=http://127.0.0.1:8000
 """
 
 import json
 import os
-import random
-import string
 import threading
 import time
 
 import requests
+from encrypted_payload import encrypted_payload
+from guest_session import guest_payload, room_ticket
 from locust import HttpUser, LoadTestShape, User, between, events, task
 from websocket import WebSocketConnectionClosedException, create_connection
 
 LOAD_WS_ONLY = os.getenv("LOAD_WS_ONLY", "").lower() in ("1", "true", "yes")
+LOAD_GROUP_ID = int(os.getenv("LOAD_GROUP_ID", "0"))
+if LOAD_GROUP_ID < 1:
+    raise ValueError("Set LOAD_GROUP_ID to the ID of a user-created test group.")
+
 _user_id_lock = threading.Lock()
 _next_user_id = 0
 _token_pool: list[tuple[str, str]] | None = None
@@ -63,7 +66,7 @@ class AdaptiveLoadShape(LoadTestShape):
         p95_values: list[float] = []
 
         for entry in stats.entries.values():
-            if entry.name in ("/v1/register", "/v1/login"):
+            if entry.name in ("/v1/guest", "/v1/login"):
                 continue
             total_requests += entry.num_requests
             total_failures += entry.num_failures
@@ -143,12 +146,8 @@ class AdaptiveLoadShape(LoadTestShape):
         return self._target_users, rate
 
 
-def _register_timeout() -> int:
-    return _env_int("LOAD_REGISTER_TIMEOUT", 30)
-
-
-def _login_timeout() -> int:
-    return _env_int("LOAD_LOGIN_TIMEOUT", 30)
+def _guest_timeout() -> int:
+    return _env_int("LOAD_GUEST_TIMEOUT", 30)
 
 
 def _ws_connect_timeout() -> int:
@@ -161,7 +160,7 @@ def _auth_mode() -> str:
         return mode
     if os.getenv("LOAD_TOKEN_FILE"):
         return "token"
-    return "register"
+    return "guest"
 
 
 def _load_token_pool() -> list[tuple[str, str]]:
@@ -193,77 +192,36 @@ def _next_pool_credentials() -> tuple[str, str]:
     return pool[uid]
 
 
-def _load_password() -> str:
-    return os.getenv("LOAD_PASSWORD", "loadpass123")
-
-
-def _load_user_prefix() -> str:
-    return os.getenv("LOAD_USER_PREFIX", "load_ws")
-
-
-def _load_user_count() -> int:
-    return _env_int("LOAD_USER_COUNT", 1000)
-
-
-def _next_pool_username() -> str:
-    global _next_user_id
-    with _user_id_lock:
-        uid = _next_user_id % _load_user_count()
-        _next_user_id += 1
-    return f"{_load_user_prefix()}_{uid:04d}"
-
-
-def _pick_username(prefix: str) -> str:
-    if _auth_mode() in ("login", "token"):
-        return _next_pool_username()
-    return _random_username(prefix)
-
-
-def _random_username(prefix: str) -> str:
-    suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=8))
-    return f"{prefix}_{suffix}"
-
-
-def _http_auth(client, prefix: str) -> tuple[str | None, str | None]:
-    password = _load_password()
-    username = _pick_username(prefix)
-    path = "/v1/login" if _auth_mode() == "login" else "/v1/register"
-    timeout = _register_timeout() if _auth_mode() == "register" else _login_timeout()
-
+def _http_auth(client) -> tuple[str | None, str | None]:
+    if _auth_mode() == "token":
+        return _next_pool_credentials()
     with client.post(
-        path,
-        json={"username": username, "password": password},
+        "/v1/guest",
+        json=guest_payload(),
         catch_response=True,
-        name=path,
-        timeout=timeout,
+        timeout=_guest_timeout(),
     ) as response:
         if response.status_code != 200:
-            response.failure(f"{path} failed: {response.status_code} {response.text}")
+            response.failure(f"Guest sign-in failed: {response.status_code}")
             return None, None
 
         data = response.json()
         response.success()
-        return username, data["access_token"]
+        return data["username"], data["access_token"]
 
 
 def _ws_credentials(host: str) -> tuple[str, str]:
     if _auth_mode() == "token":
         return _next_pool_credentials()
 
-    password = _load_password()
-    username = _pick_username("ws")
-    path = "/v1/login" if _auth_mode() == "login" else "/v1/register"
-    timeout = _register_timeout() if _auth_mode() == "register" else _login_timeout()
-
     response = requests.post(
-        f"{host}{path}",
-        json={"username": username, "password": password},
-        timeout=timeout,
+        f"{host}/v1/guest",
+        json=guest_payload(),
+        timeout=_guest_timeout(),
     )
-    if response.status_code != 200:
-        raise RuntimeError(f"{path} failed: {response.status_code} {response.text}")
-
-    return username, response.json()["access_token"]
+    response.raise_for_status()
+    data = response.json()
+    return data["username"], data["access_token"]
 
 
 class ChatHttpUser(HttpUser):
@@ -275,24 +233,30 @@ class ChatHttpUser(HttpUser):
     auth_headers: dict[str, str] = {}
 
     def on_start(self):
-        username, token = _http_auth(self.client, "load")
+        _, token = _http_auth(self.client)
         if not token:
             return
 
-        self.token = token
         self.auth_headers = {"Authorization": f"Bearer {token}"}
+        response = self.client.post(
+            f"/v1/groups/{LOAD_GROUP_ID}/join",
+            headers=self.auth_headers,
+            name="/v1/groups/:id/join",
+        )
+        response.raise_for_status()
+        self.token = token
 
     @task(5)
     def get_messages(self):
         if not self.token:
             return
-        self.client.get("/v1/messages", headers=self.auth_headers, name="/v1/messages")
+        self.client.get("/v1/messages", params={"group_id": LOAD_GROUP_ID}, headers=self.auth_headers, name="/v1/messages")
 
     @task(2)
     def get_online(self):
         if not self.token:
             return
-        self.client.get("/v1/online", headers=self.auth_headers, name="/v1/online")
+        self.client.get("/v1/online", params={"group_id": LOAD_GROUP_ID}, headers=self.auth_headers, name="/v1/online")
 
     @task(2)
     def get_status(self):
@@ -306,6 +270,11 @@ class ChatHttpUser(HttpUser):
             return
         self.client.get("/v1/me", headers=self.auth_headers, name="/v1/me")
 
+    @task(1)
+    def guest_activity(self):
+        if self.token:
+            self.client.post("/v1/guest/activity", headers=self.auth_headers)
+
 
 class ChatWebSocketUser(User):
     """Simulates users connected over WebSocket sending chat messages."""
@@ -317,11 +286,17 @@ class ChatWebSocketUser(User):
         start = time.time()
         try:
             self.username, self.token = _ws_credentials(self.environment.host)
+            requests.post(
+                f"{self.environment.host}/v1/groups/{LOAD_GROUP_ID}/join",
+                headers={"Authorization": f"Bearer {self.token}"},
+                timeout=_guest_timeout(),
+            ).raise_for_status()
+            ticket = room_ticket(self.environment.host, self.token, LOAD_GROUP_ID, _ws_connect_timeout())
             ws_host = os.getenv("WS_HOST", "ws://127.0.0.1:8080").rstrip("/")
-            self.ws_url = f"{ws_host}/v1/ws?group=1"
+            self.ws_url = f"{ws_host}/v1/ws?group={LOAD_GROUP_ID}"
 
             self.ws = create_connection(self.ws_url, timeout=_ws_connect_timeout())
-            self.ws.send(json.dumps({"type": "auth", "token": self.token}))
+            self.ws.send(json.dumps({"type": "auth", "ticket": ticket}))
             self.ws.recv()
             events.request.fire(
                 request_type="WS",
@@ -347,10 +322,18 @@ class ChatWebSocketUser(User):
             except Exception:
                 pass
 
+    @task(1)
+    def guest_activity(self):
+        requests.post(
+            f"{self.environment.host}/v1/guest/activity",
+            headers={"Authorization": f"Bearer {self.token}"},
+            timeout=_guest_timeout(),
+        ).raise_for_status()
+
     @task(4)
     def send_message(self):
         start = time.time()
-        payload = json.dumps({"message": f"load test from {self.username}"})
+        payload = json.dumps({"message": encrypted_payload()})
         try:
             self.ws.send(payload)
             self.ws.recv()

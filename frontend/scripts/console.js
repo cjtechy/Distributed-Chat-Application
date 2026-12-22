@@ -87,7 +87,6 @@
   var NOTIFY_DEFAULTS = {
     messageSound: true,
     messageWhileTyping: true,
-    typingSound: true,
     voiceSound: true,
     callSound: true,
     vibrate: true
@@ -193,8 +192,8 @@
   path = path.replace(/\/index\.html$/i, "").replace(/\.html$/i, "") || "/console";
   if (path.indexOf("/console/chat") === 0) path = "/console";
   if (path.indexOf("/console/settings") === 0) path = "/console/settings";
+  if (path === "/console/admin") return;
   if (!token || !username) {
-    if (path === "/admin" || path === "/admin.html") return;
     window.location.replace("/auth/login?next=" + encodeURIComponent(next));
     return;
   }
@@ -237,6 +236,62 @@
 
   var API_BASE = window.APP_CONFIG && window.APP_CONFIG.API_BASE;
   var authHeaders = { Authorization: "Bearer " + token };
+  var guestId = null;
+  var migrateGuest = false;
+  if (/^guest_[0-9a-f]{24}$/.test(username)) {
+    try {
+      guestId = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).guest_id || null;
+      var profile = JSON.parse(localStorage.getItem("chat:guest:" + API_BASE));
+      migrateGuest = Boolean(profile && profile.accountId === guestId && profile.migrate);
+    } catch {}
+  }
+  window.chatGuestId = guestId;
+  window.chatMigrateGuest = migrateGuest;
+  if (API_BASE && guestId) {
+    var lastGuestActivity = 0;
+    var guestActivityPending = false;
+    function noteGuestActivity() {
+      var now = Date.now();
+      if (guestActivityPending || now - lastGuestActivity < 5000 || localStorage.getItem("token") !== token) return;
+      lastGuestActivity = now;
+      guestActivityPending = true;
+      fetch(API_BASE + "/guest/activity", { method: "POST", headers: authHeaders }).catch(function () {
+        lastGuestActivity = 0;
+      }).finally(function () {
+        guestActivityPending = false;
+      });
+    }
+    document.addEventListener("pointerdown", noteGuestActivity, { passive: true });
+    document.addEventListener("keydown", noteGuestActivity);
+    document.addEventListener("wheel", noteGuestActivity, { passive: true });
+    setInterval(function () {
+      var overlay = document.getElementById("call-overlay");
+      if (overlay && !overlay.hidden && overlay.dataset.kind === "active") noteGuestActivity();
+    }, 30000);
+  }
+  if (API_BASE) {
+    var deviceEncryption;
+    window.chatDeviceEncryption = function () {
+      if (!deviceEncryption) {
+        deviceEncryption = import("/scripts/device-encryption.js?v=guest-expiry").then(function (module) {
+          return module.connectDeviceEncryption({
+            server: API_BASE,
+            username: username,
+            accountId: guestId,
+            migrateAccount: migrateGuest,
+            getToken: function () {
+              return localStorage.getItem("username") === username ? localStorage.getItem("token") : null;
+            }
+          });
+        }).catch(function (error) {
+          deviceEncryption = null;
+          throw error;
+        });
+      }
+      return deviceEncryption;
+    };
+    window.chatDeviceEncryption().catch(function () {});
+  }
 
   function clearSession() {
     if (API_BASE) {
@@ -271,6 +326,33 @@
     });
   }
   if (logout) logout.addEventListener("click", clearSession);
+
+  var conversationButtons = document.querySelectorAll("[data-new-conversation]");
+  if (conversationButtons.length) {
+    var conversationDialog = document.createElement("dialog");
+    conversationDialog.id = "new-conversation";
+    conversationDialog.className = "app-dialog-sheet conversation-dialog";
+    conversationDialog.setAttribute("aria-labelledby", "new-conversation-title");
+    conversationDialog.innerHTML =
+      '<h2 id="new-conversation-title">Start a conversation</h2>' +
+      '<form method="dialog" class="app-dialog-actions">' +
+      '<button type="submit" class="btn-ghost">Cancel</button>' +
+      '<a class="btn-ghost" href="/console/direct#direct-username" autofocus>New chat</a>' +
+      '<a class="btn-primary" href="/console/group#group-name">New group</a>' +
+      '</form>';
+    document.body.appendChild(conversationDialog);
+    conversationButtons.forEach(function (button) {
+      button.addEventListener("click", function () {
+        conversationDialog.showModal();
+      });
+    });
+    conversationDialog.querySelectorAll("a").forEach(function (link) {
+      link.addEventListener("click", function () {
+        conversationDialog.close();
+      });
+    });
+  }
+
   var logoutSettings = document.getElementById("console-logout-settings");
   if (logoutSettings) logoutSettings.addEventListener("click", clearSession);
 
@@ -335,14 +417,6 @@
   loadInbox();
   setInterval(loadInbox, 12000);
 
-  function fillSettingsEmail(email) {
-    var text = (email || "").trim();
-    var hero = document.getElementById("settings-email");
-    if (hero) hero.textContent = text || "Add email";
-    var input = document.getElementById("settings-email-input");
-    if (input && document.activeElement !== input) input.value = text;
-  }
-
   function pingMe() {
     return fetch(API_BASE + "/me", { headers: authHeaders })
       .then(function (response) {
@@ -357,7 +431,6 @@
         if (!data) return;
         localStorage.setItem("is_admin", data.is_admin ? "true" : "false");
         setAdminVisible(Boolean(data.is_admin));
-        fillSettingsEmail(data.email);
       })
       .catch(function () {
         setAdminVisible(localStorage.getItem("is_admin") === "true");
@@ -565,67 +638,9 @@
     startIncomingCalls();
   } else {
     var callScript = document.createElement("script");
-    callScript.src = "/scripts/call.js?v=layout";
+    callScript.src = "/scripts/call.js?v=authorized-calls";
     callScript.onload = startIncomingCalls;
     document.body.appendChild(callScript);
-  }
-
-  var emailSave = document.getElementById("settings-email-save");
-  var emailInput = document.getElementById("settings-email-input");
-  if (emailSave && emailInput) {
-    emailSave.addEventListener("click", function () {
-      var status = document.getElementById("settings-email-status");
-      emailSave.disabled = true;
-      var payload = JSON.stringify({ email: emailInput.value.trim() });
-      function submitEmail(method) {
-        return fetch(API_BASE + "/me", {
-          method: method,
-          credentials: "include",
-          headers: Object.assign({ "Content-Type": "application/json" }, authHeaders),
-          body: payload,
-        }).then(function (response) {
-          return response.text().then(function (text) {
-            var data = {};
-            if (text) {
-              try {
-                data = JSON.parse(text);
-              } catch (err) {
-                data = { detail: text };
-              }
-            }
-            return { ok: response.ok, status: response.status, data: data };
-          });
-        });
-      }
-      function emailSaveError(result) {
-        var detail = result.data && result.data.detail;
-        if (Array.isArray(detail)) detail = detail.map(function (item) { return item.msg || item; }).join(" ");
-        if (result.status === 405 || /method not allowed/i.test(String(detail || ""))) {
-          return "Email updates are not implemented yet.";
-        }
-        return detail || "Could not save email";
-      }
-      submitEmail("PATCH")
-        .then(function (response) {
-          if (response.status === 405) return submitEmail("POST");
-          return response;
-        })
-        .then(function (result) {
-          if (!result.ok) {
-            throw new Error(emailSaveError(result));
-          }
-          fillSettingsEmail(result.data.email);
-          if (status) status.textContent = "Saved";
-        })
-        .catch(function (err) {
-          var message = err.message || "Could not save email";
-          if (/method not allowed/i.test(message)) message = "Email updates are not implemented yet.";
-          if (status) status.textContent = message;
-        })
-        .then(function () {
-          emailSave.disabled = false;
-        });
-    });
   }
 
   var langList = document.getElementById("language-list");

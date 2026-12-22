@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import json
 import os
-import random
-import string
 import threading
 import time
 
 import requests
+from encrypted_payload import encrypted_payload
+from guest_session import guest_payload, room_ticket
 from locust import User, between, events, task
 from websocket import WebSocketConnectionClosedException, create_connection
 
@@ -56,7 +56,7 @@ def _auth_mode() -> str:
         return mode
     if os.getenv("LOAD_TOKEN_FILE"):
         return "token"
-    return "register"
+    return "guest"
 
 
 def _load_token_pool() -> list[tuple[str, str]]:
@@ -91,18 +91,16 @@ def _credentials(host: str) -> tuple[int, str, str]:
         _slot_names[slot] = username
         return slot, username, token
 
-    password = os.getenv("LOAD_PASSWORD", "loadpass123")
-    suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=8))
-    username = f"room_{suffix}"
-    timeout = _env_int("LOAD_REGISTER_TIMEOUT", 120)
+    timeout = _env_int("LOAD_GUEST_TIMEOUT", 120)
     response = requests.post(
-        f"{host}/v1/register",
-        json={"username": username, "password": password},
+        f"{host}/v1/guest",
+        json=guest_payload(),
         timeout=timeout,
     )
     if response.status_code != 200:
-        raise RuntimeError(f"register failed: {response.status_code} {response.text}")
-    token = response.json()["access_token"]
+        raise RuntimeError(f"Guest sign-in failed: {response.status_code}")
+    data = response.json()
+    username, token = data["username"], data["access_token"]
     _slot_names[slot] = username
     return slot, username, token
 
@@ -170,10 +168,12 @@ def _ensure_direct(host: str, token: str, me: str, other: str) -> int:
     return int(response.json()["id"])
 
 
-def _open_socket(group_id: int, token: str):
+def _open_socket(host: str, group_id: int, token: str):
     ws_host = os.getenv("WS_HOST", "ws://127.0.0.1:8080").rstrip("/")
-    ws = create_connection(f"{ws_host}/v1/ws?group={group_id}", timeout=_env_int("LOAD_WS_CONNECT_TIMEOUT", 30))
-    ws.send(json.dumps({"type": "auth", "token": token}))
+    timeout = _env_int("LOAD_WS_CONNECT_TIMEOUT", 30)
+    ticket = room_ticket(host, token, group_id, timeout)
+    ws = create_connection(f"{ws_host}/v1/ws?group={group_id}", timeout=timeout)
+    ws.send(json.dumps({"type": "auth", "ticket": ticket}))
     ws.recv()
     return ws
 
@@ -191,7 +191,7 @@ class RoomUser(User):
         try:
             self.slot, self.username, self.token = _credentials(self.environment.host)
             self.group_id = self._pick_room()
-            self.ws = _open_socket(self.group_id, self.token)
+            self.ws = _open_socket(self.environment.host, self.group_id, self.token)
             events.request.fire(
                 request_type="WS",
                 name=name,
@@ -220,10 +220,18 @@ class RoomUser(User):
             except Exception:
                 pass
 
+    @task(1)
+    def guest_activity(self):
+        requests.post(
+            f"{self.environment.host}/v1/guest/activity",
+            headers=_headers(self.token),
+            timeout=30,
+        ).raise_for_status()
+
     @task(4)
     def send_message(self):
         start = time.time()
-        payload = json.dumps({"message": f"{self.kind} from {self.username}"})
+        payload = json.dumps({"message": encrypted_payload()})
         name = f"/v1/ws {self.kind} send"
         try:
             self.ws.send(payload)

@@ -24,7 +24,7 @@ Browser  --WS  /v1/ws?group=  (auth frame)  ---------------->  Erlang/OTP
 1. The UI is static files in `frontend/`. FastAPI does **not** serve those pages (`/` on the API returns `{"message":"api server running"}`).
 2. Sign-in, history, groups, DMs, unread counts, transcription, and call signaling stay on FastAPI + Postgres.
 3. Live sockets go to Erlang (`ws://127.0.0.1:8080/v1/ws`).
-4. Erlang checks a one-time WS ticket or JWT (first frame, not the URL) and Redis membership, then publishes chat text to `chat:inbound`.
+4. Erlang checks a one-time room-bound WebSocket ticket and Redis membership, then publishes chat text to `chat:inbound`.
 5. FastAPI batch-writes to Postgres and republishes the saved row on `chat:messages`.
 6. Every Erlang node subscribed to `chat:messages` fans out to clients in that room.
 
@@ -70,7 +70,7 @@ Distributed-Chat-Application/
 ├── test/
 │   ├── locustfile.py          REST + Community WebSocket load
 │   ├── locustfile_rooms.py    Groups + DM WebSocket load
-│   ├── seed_load_users.py     Pre-register users and mint JWTs
+│   ├── seed_load_users.py     Seed guest users and mint JWTs
 │   ├── rooms-load.sh          Headless groups/DM runner (Linux)
 │   ├── adaptive-load.ps1      Adaptive Locust ramp
 │   ├── ws-load.ps1            WebSocket cap test
@@ -80,10 +80,10 @@ Distributed-Chat-Application/
 ├── erlang-messaging/          Cowboy WebSocket node (chat + call fan-out)
 ├── frontend/
 │   ├── index.html             Landing
-│   ├── auth/                  Sign in / register
+│   ├── auth/                  Guest sign-in
 │   ├── console/               Chats, rooms, groups, direct, settings
 │   ├── scripts/call.js        Global incoming-call overlay
-│   ├── admin.html             Admin portal
+│   ├── console/admin/         Admin portal
 │   └── config.js              API_BASE + WS_BASE
 ├── docker/
 │   ├── backend.Dockerfile     FastAPI image
@@ -105,14 +105,24 @@ These URLs are the **static frontend**, not FastAPI.
 | URL | What it is |
 |-----|------------|
 | `/` | Landing |
-| `/auth/login`, `/auth/register` | Account |
+| `/auth/login` | Guest sign-in |
 | `/console` | Chat list |
 | `/console/chat` or `/console/chat?group=<id>` | Room (group or DM); calls start here |
 | `/console/group` | Create / join groups |
 | `/console/direct` | Private chats |
 | `/console/settings` | Session details |
-| `/admin` | Admin portal (admin sign-in if needed) |
+| `/console/admin` | Admin portal (admin sign-in if needed) |
 | `/chat` | Redirects to `/console/chat` |
+
+Choose **Continue as a guest** to get a random username. Guest accounts expire after 10 minutes without activity in the app. The server removes the account and returns its username to the guest pool. A recycled username belongs to a new account with fresh credentials and device keys.
+
+Confirm that you’re 18 or older and accept the [Terms and Conditions](frontend/terms.html) to continue as a guest. API clients send `accepted_terms_version: "v2"` with guest sign-in requests.
+
+Click **Chat with a stranger** to join the matching queue. When another guest is also looking, the app opens an encrypted direct chat. **Next stranger** starts a new search and skips your current partner.
+
+Direct chats and groups expire after 10 minutes without messages or an active call. Expiry deletes the conversation and its saved messages and call logs. Viewing a chat or leaving its tab open does not extend the timer.
+
+New accounts start without group memberships. Users can create or join a group, or start a direct message. An existing Community room is available to its current members so they can still access their conversation history.
 
 Incoming calls overlay every `/console/*` screen. Camera and microphone need a secure context (HTTPS, or `http://127.0.0.1`).
 
@@ -186,7 +196,7 @@ Open:
 
 - App: [http://127.0.0.1:5500](http://127.0.0.1:5500) (or [http://127.0.0.1](http://127.0.0.1) on port 80)
 - Console (after sign-in): [http://127.0.0.1:5500/console](http://127.0.0.1:5500/console)
-- Admin portal: [http://127.0.0.1:5500/admin](http://127.0.0.1:5500/admin)
+- Admin portal: [http://127.0.0.1:5500/console/admin](http://127.0.0.1:5500/console/admin)
 - API health: [http://127.0.0.1:8000/v1/health](http://127.0.0.1:8000/v1/health)
 - Erlang health: [http://127.0.0.1:8080/health](http://127.0.0.1:8080/health)
 
@@ -252,23 +262,31 @@ window.APP_CONFIG = {
 };
 ```
 
-The first account to register becomes admin, unless `ADMIN_USERNAME` / `ADMIN_PASSWORD` in `.env` create or promote an admin on startup.
+Set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in the backend environment to provision an admin at startup. The admin portal has a separate password sign-in.
 
 Restart Erlang after changing messaging code (`start.ps1`). FastAPI `--reload` only watches `backend/`. Hard-refresh the frontend after changing JS/CSS.
 
 See [erlang-messaging/README.md](erlang-messaging/README.md).
 
+## Sign-in CAPTCHA
+
+The Python API generates CAPTCHA images for guest and admin sign-in and stores each answer in Redis for three minutes. Each challenge can be used once. Rebuild the Compose API to install the image library, or reinstall `backend/requirements.txt` for a standalone API.
+
 ## HTTP API (`/v1`)
 
-Auth endpoints return a JWT. Send `Authorization: Bearer <token>` on the rest.
+Guest sign-in returns a JWT for chat APIs. Send `Authorization: Bearer <token>` with guest requests. Both sign-in requests require the challenge ID in `captcha_id` and the typed characters in `captcha_answer`.
+
+The admin portal uses a separate HttpOnly cookie with a one-hour lifetime. Admin mutations require the `X-CSRF-Token` returned by admin sign-in or `GET /admin/session`. Admin logout ends the current session. A password change ends all sessions for that account, including the one used to change it. Admin accounts use the portal, and guests use the chat app.
 
 | Endpoint | Purpose |
 |----------|---------|
-| `POST /register`, `POST /login` | Account (rate-limited; sets HttpOnly session cookie) |
+| `GET /captcha` | New CAPTCHA challenge with an ID and base64-encoded PNG |
+| `POST /login` | Admin password sign-in (rate-limited; sets HttpOnly session cookie) |
+| `POST /guest` | Create or resume a browser-generated guest account (rate-limited; sets HttpOnly session cookie) |
+| `POST /guest/activity` | Renew a guest account during user activity |
 | `POST /logout` | Clear session cookie |
-| `GET /username-available` | Username check while registering |
 | `GET /me` | Current user + `is_admin` |
-| `GET /ws-ticket` | One-time 30s ticket for the Erlang WebSocket |
+| `GET /ws-ticket?group_id=<id>` | One-time 30s ticket for the Erlang WebSocket. Guests need a ticket for their room. |
 | `POST /transcribe` | Voice note → text (`multipart` WAV, SpeechRecognition) |
 | `GET /webrtc/ice` | STUN/TURN servers + `p2p` / `sfu` mode |
 | `POST /webrtc/signal` | Call signaling (`call_invite`, accept, reject, hangup, SDP, ICE) |
@@ -284,8 +302,16 @@ Auth endpoints return a JWT. Send `Authorization: Bearer <token>` on the rest.
 | `GET/PATCH/DELETE /messages/{id}` | Read / edit / delete your message (must be a member of that room) |
 | `GET /online?group_id=` | Who is online in that room (members only) |
 | `GET /health` | Public liveness (`{"ok": true}`) |
-| `GET /status` | Postgres, Redis, writer queue (authenticated) |
-| `GET /admin/*` | Overview, members, messages (admin JWT) |
+| `GET /status` | Public service health |
+| `GET /admin/status` | Internal Postgres, Redis, and writer diagnostics |
+| `GET /admin/session` | Current admin username and CSRF token |
+| `POST /admin/logout` | Revoke the current admin session |
+| `GET /admin/*` | Overview, members, messages (admin session cookie) |
+| `PATCH /admin/password` | Change your admin account password using the current password |
+| `PATCH /admin/video-calls` | Enable or disable video calls system-wide |
+| `GET /admin/chats` | List active direct chats and groups |
+| `GET /admin/chats/{group_id}` | View message and call activity for an active chat |
+| `DELETE /admin/chats/{group_id}` | End a direct chat and delete its history |
 
 ## WebSocket (Erlang)
 
@@ -294,16 +320,25 @@ Auth endpoints return a JWT. Send `Authorization: Bearer <token>` on the rest.
 First frame after connect (token is **not** put in the URL):
 
 ```json
-{"type":"auth","ticket":"<from GET /v1/ws-ticket>","token":"<jwt fallback>"}
+{"type":"auth","ticket":"<from GET /v1/ws-ticket>"}
 ```
 
 - Invalid auth → JSON `{"type":"error",...}` and the socket closes. Not a member of that group → same.
-- `Authorization: Bearer` on the handshake still works for non-browser clients.
 - Room is full → JSON `{"type":"group_full","max_users":...}` and the socket closes.
-- Client → server: `{"message":"..."}` (max 4000 characters), `{"type":"typing"}`, `{"type":"delivered","ids":[...]}`, `{"type":"viewed","ids":[...]}`.
+- Client → server: `{"message":"e2ee:v2:..."}` (client-encrypted text, up to 4000 characters before encryption), `{"type":"typing"}`, `{"type":"delivered","ids":[...]}`, `{"type":"viewed","ids":[...]}`.
 - Server → client: chat rows, `online` / `offline` / `online_list`, `typing`, `update`, `delete`, `delivered`, `viewed`, and `call_*` signaling (invite / accept / reject / hangup / offer / answer / ice) for clients **in that room**. Callees who are elsewhere in the app get the invite from `GET /webrtc/inbox`.
 
 Ticks: one grey = sent, two grey = delivered, two blue = viewed.
+
+## Message encryption
+
+Each browser creates its encryption and signing keys automatically on sign-in. Users can send once the participants have signed in on an encryption-capable device. Use HTTPS in production or localhost for development.
+
+New text and edits are signed and encrypted for the conversation's devices using JOSE. FastAPI and Erlang handle ciphertext. The server still sees room membership, sender names, and timestamps. Old plaintext messages are labeled **Unencrypted**, and the microphone feature still sends audio to the server if you use it for transcription.
+
+The browser trusts the device directory on first contact and pins those device keys. Compare fingerprints using the lock button. Devices added after first contact require approval before they can receive new messages. The browser stores its private keys in IndexedDB. A new device can't read messages sent before it was enrolled, and clearing browser data removes access to that device's old messages. Chats encrypted with a previously saved conversation key remain readable in that browser.
+
+The static frontend bundles JOSE 6.3.1 under [its MIT license](frontend/scripts/vendor/jose.LICENSE.md). The bundle exports `CompactSign`, `compactVerify`, `GeneralEncrypt`, and `generalDecrypt` from the package's Web API build.
 
 ## Configuration (`backend/.env`)
 
@@ -313,6 +348,8 @@ Ticks: one grey = sent, two grey = delivered, two blue = viewed.
 | `SECRET_KEY` | JWT + Redis HMAC secret (min 32 bytes; never the example value) |
 | `JWT_EXPIRE_HOURS` | Token lifetime (default `24`) |
 | `COOKIE_SECURE` | Set `1` so the session cookie is HTTPS-only |
+| `ADMIN_COOKIE_CROSS_SITE` | Set `1` only if the admin frontend and HTTPS API use different sites and the browser allows third-party cookies |
+| `AUTH_RATE_LIMIT_LOCAL` | Set `0` for isolated loopback load tests. Limits are enabled by default and shared through Redis |
 | `CORS_ORIGINS` | Browser origins (`*` locally; list exact origins in production) |
 | `POSTGRES_*` | Database + pool (`POSTGRES_POOL_MIN` / `MAX`) |
 | `MESSAGE_BATCH_SIZE` / `MESSAGE_FLUSH_MS` | Chat insert batching (default `25` / `50`) |
@@ -334,6 +371,8 @@ Frontend URLs live in `frontend/config.js`. Amplify serves that file as-is.
 
 ## Deploy
 
+The historical template was removed from tracking in `0954b38`. A recovered copy is for reference until its credential bootstrap is updated. The original EC2 user data embeds secret values and enables shell tracing.
+
 The frontend is already on **AWS Amplify**. This CloudFormation stack does not deploy it.
 
 It creates two EC2 tiers only:
@@ -351,12 +390,13 @@ Copy `deploy/cloudformation-parameters.example.json` to `deploy/cloudformation-p
 aws cloudformation create-stack \
   --stack-name distributed-chat \
   --template-body file://deploy/cloudformation.yaml \
-  --parameters file://deploy/cloudformation-parameters.json
+  --parameters file://deploy/cloudformation-parameters.json \
+  --capabilities CAPABILITY_IAM
 ```
 
-Point `ApiDomain` and `WsDomain` A records at the stack output `ApplicationElasticIp`. If you set `CertbotEmail`, userdata requests Let's Encrypt once DNS matches. The application security group allows UDP/TCP **3478** and UDP **49160–49200** for Coturn. New instances run `deploy/coturn.sh` and set `TURN_URL` to `turn:<ElasticIP>:3478`. Existing stacks: add those ingress rules (or `update-stack`) then `sudo sh /opt/chat/deploy/coturn.sh`.
+Point `ApiDomain` and `WsDomain` A records at the stack output `LogicElasticIp`. If you set `CertbotEmail`, userdata requests Let's Encrypt once DNS matches.
 
-Logs: `/var/log/chat-db-userdata.log` and `/var/log/chat-app-userdata.log`. To pull a new commit on the application host:
+Logs: `/var/log/chat-db-userdata.log` and `/var/log/chat-logic-userdata.log`. To pull a new commit on the application host:
 
 ```bash
 sudo -u ubuntu sh /opt/chat/deploy/application.sh
@@ -376,24 +416,26 @@ That installs Coturn, writes `TURN_URL` / `TURN_USERNAME` / `TURN_PASSWORD` into
 
 Start FastAPI **without** `--reload` and keep Erlang running.
 
+The HTTP smoke script prompts for the CAPTCHA. For automated guest seeding, set `LOAD_CAPTCHA_REDIS_URL` to the isolated test deployment’s Redis URL so the scripts can seed one-use challenge fixtures. For local Compose, use `redis://127.0.0.1:6379/0`.
+
 ```powershell
 pip install -r test\requirements.txt
 ```
 
 | Tool | Script |
 |------|--------|
-| Locust (REST + WS) | `locust -f test/locustfile.py --host=http://127.0.0.1:8000` → [http://localhost:8089](http://localhost:8089) |
+| Locust (REST + WS) | Set `LOAD_GROUP_ID` to a user-created test group, then run `locust -f test/locustfile.py --host=http://127.0.0.1:8000` → [http://localhost:8089](http://localhost:8089) |
 | Groups + DMs | `sh test/rooms-load.sh` (see below) |
 | Adaptive ramp | `.\test\adaptive-load.ps1` (local default: 5 users/sec, max 200) |
 | WebSocket cap test | `.\test\ws-load.ps1` (pre-seeds JWTs; default 1000 connections) |
-| k6 | `k6 run test/ws-load.js` |
+| k6 | Seed at least 100 guests, then set `LOAD_TOKEN_FILE` and `LOAD_GROUP_ID` when running `k6 run test/ws-load.js` |
 | HTTP smoke | `.\test\http-smoke.ps1` |
 
-Adaptive health **ignores** `/v1/register` and `/v1/login` so bcrypt does not dominate p95.
+Adaptive health **ignores** `/v1/guest` and `/v1/login` so bcrypt does not dominate p95. The adaptive and WebSocket PowerShell scripts also use `LOAD_GROUP_ID`.
 
 `ws-load.ps1` optional: `BCRYPT_ROUNDS=4` in `.env` (dev only) before seeding, then restart uvicorn. Reuse tokens with `-SkipSeed`.
 
-**Groups and DMs** (not everyone in Community). Seed tokens, then on the app host:
+**Groups and DMs.** Seed tokens, then on the app host:
 
 ```bash
 /opt/chat/.venv/bin/python /opt/chat/test/seed_load_users.py \
@@ -413,7 +455,7 @@ Cloud-scale Locust profiles (`Staging` / `Production`) are documented in [test/s
 
 While tests run: [http://127.0.0.1:8000/v1/health](http://127.0.0.1:8000/v1/health) and [http://127.0.0.1:8080/health](http://127.0.0.1:8080/health).
 
-Typical local bottlenecks: bcrypt on register/login, Postgres write rate (watch `message_writer_queue`), and Windows socket limits at high WebSocket counts — not Redis pub/sub latency.
+Typical local bottlenecks include bcrypt during sign-in, Postgres write rate (watch `message_writer_queue`), and Windows socket limits at high WebSocket counts.
 
 ### Local benchmark (Aug 2026)
 

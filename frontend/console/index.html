@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Chats — Distributed Chat</title>
-  <link rel="stylesheet" href="/assets/console.css?v=layout">
+  <link rel="stylesheet" href="/assets/console.css?v=stranger-retry">
 </head>
 <body class="console-home">
   <div class="console-app">
@@ -32,21 +32,24 @@
           <header class="wa-page-head">
             <span class="wa-logo">Chats</span>
             <div class="wa-head-actions">
-              <a class="wa-icon-btn" href="/console/direct" aria-label="New chat">
+              <button class="wa-icon-btn" type="button" data-new-conversation aria-label="Start a conversation" aria-haspopup="dialog" aria-controls="new-conversation">
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-              </a>
+              </button>
               <div class="wa-more">
                 <button class="wa-icon-btn" id="inbox-more-btn" type="button" aria-label="More" aria-expanded="false" aria-haspopup="true">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>
                 </button>
                 <div class="wa-more-menu" id="inbox-more-menu" hidden>
-                  <a href="/console/group">New group</a>
-                  <a href="/console/direct">New chat</a>
+                  <a href="/console/group#group-name">New group</a>
+                  <a href="/console/direct#direct-username">New chat</a>
                   <a href="/console/settings">Settings</a>
                 </div>
               </div>
             </div>
           </header>
+          <div class="stranger-actions">
+            <button class="btn-ghost" type="button" data-stranger-search hidden>Chat with a stranger</button>
+          </div>
           <label class="wa-search open" id="inbox-search-wrap">
             <span class="wa-search-mark" aria-hidden="true">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
@@ -69,14 +72,6 @@
           </div>
         </section>
         <section class="console-preview" aria-label="Conversation preview">
-          <header class="console-preview-head">
-            <span class="console-preview-status"><span></span> Online</span>
-            <div class="console-preview-actions" aria-hidden="true">
-              <span></span>
-              <span></span>
-              <span></span>
-            </div>
-          </header>
           <div class="console-preview-body">
             <div class="console-preview-bubbles" aria-hidden="true">
               <span class="preview-bubble in"></span>
@@ -90,13 +85,17 @@
                 <svg width="38" height="38" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
               </span>
               <h2>Distributed Chat</h2>
+              <p class="console-preview-community">
+                Love this project? Join our community at
+                <a href="https://community.techgroupkenya.co.ke">community.techgroupkenya.co.ke</a>.
+              </p>
             </div>
           </div>
         </section>
       </div>
-      <a class="wa-fab" href="/console/direct" aria-label="New chat">
+      <button class="wa-fab" type="button" data-new-conversation aria-label="Start a conversation" aria-haspopup="dialog" aria-controls="new-conversation">
         <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-      </a>
+      </button>
     </main>
   </div>
   <nav class="wa-tabbar" aria-label="Main">
@@ -127,7 +126,8 @@
   </nav>
   <script src="/config.js"></script>
   <script src="/scripts/http.js"></script>
-  <script src="/scripts/call.js?v=layout"></script>
-  <script src="/scripts/console.js?v=layout"></script>
+  <script src="/scripts/call.js?v=authorized-calls"></script>
+  <script src="/scripts/console.js?v=guest-expiry"></script>
+  <script src="/scripts/stranger-chat.js?v=5"></script>
 </body>
 </html>

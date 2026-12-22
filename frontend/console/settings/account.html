@@ -33,14 +33,6 @@
           <div class="settings-item">
             <span class="settings-copy"><b>Username</b><small id="settings-username">—</small></span>
           </div>
-          <div class="settings-item">
-            <span class="settings-copy">
-              <b>Email</b>
-              <input class="settings-email-input" id="settings-email-input" type="email" maxlength="120" placeholder="Add email" autocomplete="email">
-            </span>
-          </div>
-          <p class="settings-email-status" id="settings-email-status"></p>
-          <button class="settings-email-save" id="settings-email-save" type="button">Save email</button>
         </div>
         <p class="settings-note">This is the account on this device. Signing out clears the session token.</p>
         <button class="settings-logout" id="console-logout-settings" type="button">Log out</button>
@@ -49,7 +41,7 @@
   </div>
   <script src="/config.js"></script>
   <script src="/scripts/http.js"></script>
-  <script src="/scripts/call.js?v=layout"></script>
-  <script src="/scripts/console.js?v=layout"></script>
+  <script src="/scripts/call.js?v=authorized-calls"></script>
+  <script src="/scripts/console.js?v=guest-expiry"></script>
 </body>
 </html>

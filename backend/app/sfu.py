@@ -20,7 +20,7 @@ except ImportError:
     RTCSessionDescription = Any
     MediaRelay = Any
 
-from app.webrtc import ice_servers
+from app.webrtc import ice_servers, sdp_has_video
 
 
 class SfuOfferRequest(BaseModel):
@@ -34,7 +34,7 @@ class SfuAnswerRequest(BaseModel):
 
 
 _relay = None
-_rooms: dict[str, dict[str, Any]] = {}
+_rooms: dict[tuple[int, str], dict[str, Any]] = {}
 _lock = asyncio.Lock()
 
 
@@ -66,10 +66,11 @@ def _require_aiortc() -> None:
         raise RuntimeError("SFU is unavailable. Install aiortc or use WEBRTC_MODE=p2p.")
 
 
-async def join_offer(call_id: str, username: str, group_id: int, offer_sdp: str) -> str:
+async def join_offer(call_id: str, username: str, group_id: int, offer_sdp: str, media: str) -> str:
     _require_aiortc()
     async with _lock:
-        room = _rooms.setdefault(call_id, {"group_id": group_id, "peers": {}})
+        room = _rooms.setdefault((group_id, call_id), {"peers": {}})
+        room["video"] = room.get("video", False) or media == "video" or sdp_has_video(offer_sdp)
         peers: dict[str, dict[str, Any]] = room["peers"]
         old = peers.pop(username, None)
         if old and old.get("pc"):
@@ -90,7 +91,7 @@ async def join_offer(call_id: str, username: str, group_id: int, offer_sdp: str)
         def on_track(track):
             subscribed = _get_relay().subscribe(track)
             peers[username][track.kind] = subscribed
-            asyncio.create_task(_fanout_track(call_id, username, subscribed))
+            asyncio.create_task(_fanout_track(group_id, call_id, username, subscribed))
 
         await pc.setRemoteDescription(RTCSessionDescription(sdp=offer_sdp, type="offer"))
         answer = await pc.createAnswer()
@@ -98,10 +99,10 @@ async def join_offer(call_id: str, username: str, group_id: int, offer_sdp: str)
         return pc.localDescription.sdp
 
 
-async def apply_answer(call_id: str, username: str, answer_sdp: str) -> None:
+async def apply_answer(call_id: str, username: str, group_id: int, answer_sdp: str) -> None:
     _require_aiortc()
     async with _lock:
-        room = _rooms.get(call_id) or {}
+        room = _rooms.get((group_id, call_id)) or {}
         state = (room.get("peers") or {}).get(username)
         if not state:
             raise KeyError(username)
@@ -109,18 +110,18 @@ async def apply_answer(call_id: str, username: str, answer_sdp: str) -> None:
         await pc.setRemoteDescription(RTCSessionDescription(sdp=answer_sdp, type="answer"))
 
 
-async def leave(call_id: str, username: str) -> None:
+async def leave(call_id: str, username: str, group_id: int) -> None:
     if not AIORTC_AVAILABLE:
         return
     async with _lock:
-        room = _rooms.get(call_id)
+        room = _rooms.get((group_id, call_id))
         if not room:
             return
         state = room["peers"].pop(username, None)
         if state and state.get("pc"):
             await state["pc"].close()
         if not room["peers"]:
-            _rooms.pop(call_id, None)
+            _rooms.pop((group_id, call_id), None)
 
 
 async def close_all() -> None:
@@ -135,12 +136,20 @@ async def close_all() -> None:
         _rooms.clear()
 
 
-async def _fanout_track(call_id: str, sender: str, track) -> None:
+async def close_video_calls() -> None:
     async with _lock:
-        room = _rooms.get(call_id)
+        for key, room in list(_rooms.items()):
+            if room.get("video"):
+                for state in room["peers"].values():
+                    await state["pc"].close()
+                _rooms.pop(key)
+
+
+async def _fanout_track(group_id: int, call_id: str, sender: str, track) -> None:
+    async with _lock:
+        room = _rooms.get((group_id, call_id))
         if not room:
             return
-        group_id = room["group_id"]
         tasks = []
         for other, state in room["peers"].items():
             if other == sender:

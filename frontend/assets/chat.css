@@ -831,6 +831,26 @@ body.direct-chat .bubble .sender {
   text-align: center;
 }
 
+#encryption-devices {
+  max-height: min(46vh, 320px);
+  overflow-y: auto;
+}
+
+#encryption-devices code {
+  display: block;
+  overflow-wrap: anywhere;
+  color: var(--text2);
+  margin-bottom: 10px;
+}
+
+#encryption-dialog .app-dialog-actions {
+  flex-wrap: wrap;
+}
+
+#encryption-approve[hidden] {
+  display: none;
+}
+
 .chat-footer {
   background: var(--bg);
   border-top: 0;
@@ -947,7 +967,6 @@ body.direct-chat .bubble .sender {
   color: var(--ink);
 }
 
-.btn-camera,
 .btn-attach {
   color: var(--text2);
   pointer-events: none;
@@ -1900,7 +1919,6 @@ body.console-chat .chat-room-meta {
     height: 40px;
   }
 
-  body.console-chat .btn-camera,
   body.console-chat .btn-attach {
     width: 34px;
     height: 34px;
@@ -2155,7 +2173,6 @@ body.console-chat .chat-room-meta {
     max-width: 88%;
   }
 
-  body.console-chat .btn-camera,
   body.console-chat .btn-attach {
     width: 32px;
     height: 32px;

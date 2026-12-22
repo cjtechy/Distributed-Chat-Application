@@ -2,6 +2,8 @@ import asyncio
 import os
 from dataclasses import dataclass
 
+from psycopg.errors import ForeignKeyViolation
+
 from app.database import save_message, save_messages_batch
 
 _SENTINEL = object()
@@ -37,7 +39,7 @@ class MessageWriter:
             await self._task
             self._task = None
 
-    async def save(self, username: str, message: str, group_id: int = 1) -> dict:
+    async def save(self, username: str, message: str, group_id: int) -> dict:
         loop = asyncio.get_running_loop()
         future: asyncio.Future = loop.create_future()
         await self._queue.put(_Pending(username, message, group_id, future))
@@ -76,6 +78,23 @@ class MessageWriter:
                 results = [saved]
             else:
                 results = await save_messages_batch(items)
+        except ForeignKeyViolation as exc:
+            if len(items) == 1:
+                if not pending[0].future.done():
+                    pending[0].future.set_exception(exc)
+            else:
+                # An expired room rolls back the batch. Retry the other rooms independently.
+                for item, entry in zip(items, pending):
+                    try:
+                        saved = await save_message(*item)
+                    except Exception as error:
+                        if not entry.future.done():
+                            entry.future.set_exception(error)
+                    else:
+                        if not entry.future.done():
+                            entry.future.set_result(saved)
+            pending.clear()
+            return
         except Exception as exc:
             for p in pending:
                 if not p.future.done():

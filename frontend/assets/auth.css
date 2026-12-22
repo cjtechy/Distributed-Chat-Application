@@ -516,6 +516,32 @@ a:hover {
   transition: background 0.3s var(--silk), transform 0.3s var(--silk);
 }
 
+.auth-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 12px 0;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.auth-consent input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  accent-color: var(--sky);
+}
+
+.auth-consent a {
+  color: var(--sky);
+  text-decoration: underline;
+}
+
+.terms-section + .terms-section {
+  margin-top: 20px;
+}
+
 .btn-auth:hover {
   background: var(--sky2);
   transform: translateY(-1px);
@@ -524,6 +550,32 @@ a:hover {
 .btn-auth:focus-visible {
   outline: 2px solid var(--sky2);
   outline-offset: 2px;
+}
+
+.auth-captcha {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0;
+}
+
+.auth-captcha img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 6px;
+}
+
+.auth-captcha-refresh {
+  justify-self: start;
+  color: var(--sky);
+  background: transparent;
+  border: 0;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.auth-captcha-status {
+  color: var(--text3);
+  font-size: 0.88rem;
 }
 
 .btn-auth:disabled {

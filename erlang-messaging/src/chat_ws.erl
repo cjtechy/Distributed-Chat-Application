@@ -2,39 +2,26 @@
 
 -export([init/2, websocket_init/1, websocket_handle/2, websocket_info/2, terminate/3]).
 
--define(MAX_MESSAGE_CHARS, 4000).
+-define(MAX_ENCRYPTED_MESSAGE_BYTES, 1000000).
 -define(AUTH_TIMEOUT_MS, 5000).
--define(WS_OPTS, #{idle_timeout => 600000, max_frame_size => 262144}).
+-define(GUEST_CHECK_MS, 5000).
+-define(WS_OPTS, #{idle_timeout => 600000, max_frame_size => 1048576}).
 
 init(Req, _State) ->
     Qs = cowboy_req:parse_qs(Req),
-    GroupId = parse_group_id(proplists:get_value(<<"group">>, Qs, <<"1">>)),
-    case header_token(Req) of
-        <<>> ->
-            {cowboy_websocket, Req, #{pending_auth => true, group_id => GroupId}, ?WS_OPTS};
-        Token ->
-            case authenticate(<<>>, Token, GroupId) of
-                {ok, Username} ->
-                    {cowboy_websocket, Req, #{username => Username, group_id => GroupId}, ?WS_OPTS};
-                {error, not_member} ->
-                    reject(Req, 403, <<"{\"error\":\"Not a member of this group\"}">>);
-                {error, _Reason} ->
-                    reject(Req, 401, <<"{\"error\":\"Invalid or expired token\"}">>)
-            end
+    case parse_group_id(proplists:get_value(<<"group">>, Qs)) of
+        undefined -> reject(Req, 400, <<"{\"error\":\"A valid group ID is required\"}">>);
+        GroupId -> init_group(Req, GroupId)
     end.
+
+init_group(Req, GroupId) ->
+    {cowboy_websocket, Req, #{pending_auth => true, group_id => GroupId}, ?WS_OPTS}.
 
 reject(Req, Status, Body) ->
     Req2 = cowboy_req:reply(Status, #{
         <<"content-type">> => <<"application/json">>
     }, Body, Req),
     {ok, Req2, #{}}.
-
-header_token(Req) ->
-    case cowboy_req:header(<<"authorization">>, Req, <<>>) of
-        <<"Bearer ", Rest/binary>> -> Rest;
-        <<"bearer ", Rest/binary>> -> Rest;
-        _ -> <<>>
-    end.
 
 websocket_init(#{pending_auth := true} = State) ->
     erlang:send_after(?AUTH_TIMEOUT_MS, self(), auth_timeout),
@@ -46,6 +33,10 @@ start_session(Username, GroupId, State) ->
     case chat_clients:join(self(), Username, GroupId) of
         ok ->
             {Replies, NewState} = connected_replies(Username, GroupId, State),
+            case maps:get(guest_id, NewState, undefined) of
+                undefined -> ok;
+                _ -> erlang:send_after(?GUEST_CHECK_MS, self(), check_guest)
+            end,
             {reply, Replies, NewState};
         {error, group_full} ->
             Max = chat_config:max_group_users(),
@@ -83,15 +74,14 @@ websocket_handle({text, Raw}, #{pending_auth := true, group_id := GroupId} = Sta
     try jsone:decode(Raw, [{object_format, map}]) of
         #{<<"type">> := <<"auth">>} = Auth ->
             Ticket = maps:get(<<"ticket">>, Auth, <<>>),
-            Token = maps:get(<<"token">>, Auth, <<>>),
-            case authenticate(Ticket, Token, GroupId) of
-                {ok, Username} ->
-                    start_session(Username, GroupId, State);
+            case authenticate(Ticket, GroupId) of
+                {ok, Username, GuestId} ->
+                    start_session(Username, GroupId, State#{guest_id => GuestId});
                 {error, not_member} ->
                     Payload = jsone:encode(#{type => error, error => <<"Not a member of this group">>}),
                     {stop, {reply, [{text, Payload}], State}};
                 {error, _Reason} ->
-                    Payload = jsone:encode(#{type => error, error => <<"Invalid or expired token">>}),
+                    Payload = jsone:encode(#{type => error, error => <<"Invalid or expired room ticket">>}),
                     {stop, {reply, [{text, Payload}], State}}
             end;
         _ ->
@@ -100,7 +90,15 @@ websocket_handle({text, Raw}, #{pending_auth := true, group_id := GroupId} = Sta
         _:_ ->
             {ok, State}
     end;
-websocket_handle({text, Raw}, #{username := Username, group_id := GroupId} = State) ->
+websocket_handle({text, Raw}, #{username := _, group_id := _} = State) ->
+    case active_session(State) of
+        true -> handle_message(Raw, State);
+        false -> {stop, State}
+    end;
+websocket_handle(_Frame, State) ->
+    {ok, State}.
+
+handle_message(Raw, #{username := Username, group_id := GroupId, guest_id := GuestId} = State) ->
     try jsone:decode(Raw, [{object_format, map}]) of
         #{<<"type">> := <<"auth">>} ->
             {ok, State};
@@ -108,7 +106,7 @@ websocket_handle({text, Raw}, #{username := Username, group_id := GroupId} = Sta
             chat_redis:publish(chat_config:chat_channel(),
                 jsone:encode(#{type => typing, username => Username, group_id => GroupId})),
             {ok, State};
-        #{<<"type">> := Type} = Call when
+        #{<<"type">> := Type} when
                 Type =:= <<"call_invite">>;
                 Type =:= <<"call_accept">>;
                 Type =:= <<"call_reject">>;
@@ -117,20 +115,20 @@ websocket_handle({text, Raw}, #{username := Username, group_id := GroupId} = Sta
                 Type =:= <<"call_answer">>;
                 Type =:= <<"call_ice">>;
                 Type =:= <<"call_sfu_answer">> ->
-            publish_call(Type, Call, Username, GroupId),
-            {ok, State};
+            Error = jsone:encode(#{error => <<"Use the call signaling API.">>}),
+            {reply, {text, Error}, State};
         #{<<"type">> := Type} = Receipt when Type =:= <<"viewed">>; Type =:= <<"delivered">> ->
             case receipt_ids(Receipt) of
                 [] ->
                     {ok, State};
                 Ids ->
                     chat_redis:publish(chat_config:inbound_channel(),
-                        jsone:encode(#{
+                        jsone:encode(with_guest(#{
                             type => Type,
                             username => Username,
                             group_id => GroupId,
                             ids => Ids
-                        })),
+                        }, GuestId))),
                     {ok, State}
             end;
         Payload ->
@@ -138,15 +136,16 @@ websocket_handle({text, Raw}, #{username := Username, group_id := GroupId} = Sta
                 Message when is_binary(Message), Message =/= <<>> ->
                     case message_ok(Message) of
                         true ->
-                            Inbound = jsone:encode(#{
+                            Inbound = jsone:encode(with_guest(#{
                                 username => Username,
                                 message => Message,
                                 group_id => GroupId
-                            }),
+                            }, GuestId)),
                             chat_redis:publish(chat_config:inbound_channel(), Inbound),
                             {ok, State};
                         false ->
-                            {ok, State}
+                            Error = jsone:encode(#{error => <<"Send messages using an encryption-capable client.">>}),
+                            {reply, {text, Error}, State}
                     end;
                 _ ->
                     {ok, State}
@@ -154,20 +153,36 @@ websocket_handle({text, Raw}, #{username := Username, group_id := GroupId} = Sta
     catch
         _:_ ->
             {ok, State}
-    end;
-websocket_handle(_Frame, State) ->
-    {ok, State}.
+    end.
 
 websocket_info(auth_timeout, #{pending_auth := true} = State) ->
     {stop, State};
 websocket_info(auth_timeout, State) ->
     {ok, State};
+websocket_info(check_guest, State) ->
+    case active_session(State) of
+        true ->
+            erlang:send_after(?GUEST_CHECK_MS, self(), check_guest),
+            {ok, State};
+        false -> {stop, State}
+    end;
 websocket_info({chat, Payload}, State) ->
-    {reply, {text, Payload}, State};
+    case active_session(State) of
+        true -> {reply, {text, Payload}, State};
+        false -> {stop, State}
+    end;
 websocket_info(_Info, State) ->
     {ok, State}.
 
-terminate(_Reason, _Req, #{username := Username, group_id := GroupId}) ->
+terminate(_Reason, _Req, #{username := Username, group_id := GroupId} = State) ->
+    case active_session(State) of
+        true -> disconnect_presence(Username, GroupId);
+        false -> ok
+    end;
+terminate(_Reason, _Req, _State) ->
+    ok.
+
+disconnect_presence(Username, GroupId) ->
     {WentOffline, GlobalOff, Ts} = chat_redis:mark_offline(Username, GroupId),
     case WentOffline of
         true ->
@@ -183,74 +198,73 @@ terminate(_Reason, _Req, #{username := Username, group_id := GroupId}) ->
         false ->
             ok
     end,
-    ok;
-terminate(_Reason, _Req, _State) ->
     ok.
 
-authenticate(Ticket, Token, GroupId) when is_binary(Ticket), Ticket =/= <<>> ->
+authenticate(Ticket, GroupId) when is_binary(Ticket), byte_size(Ticket) =:= 43 ->
     case chat_redis:consume_ticket(Ticket) of
-        {ok, Username} -> member_or_error(Username, GroupId);
-        _ -> authenticate(<<>>, Token, GroupId)
+        {ok, Identity} ->
+            case binary:split(Identity, <<":">>, [global]) of
+                [Username, Id, Room] ->
+                    try
+                        case binary_to_integer(Room) of
+                            GroupId -> member_or_error(Username, binary_to_integer(Id), GroupId);
+                            _ -> {error, invalid_ticket}
+                        end
+                    catch _:_ -> {error, invalid_ticket}
+                    end;
+                _ -> {error, invalid_ticket}
+            end;
+        _ -> {error, invalid_ticket}
     end;
-authenticate(_Ticket, Token, GroupId) ->
-    case chat_jwt:verify(Token, chat_config:secret_key()) of
-        {ok, Username} -> member_or_error(Username, GroupId);
-        Error -> Error
-    end.
+authenticate(_Ticket, _GroupId) ->
+    {error, ticket_required}.
 
-member_or_error(Username, GroupId) ->
-    case chat_redis:is_member(GroupId, Username) of
-        true -> {ok, Username};
-        false -> {error, not_member}
-    end.
-
-message_ok(Message) ->
-    case unicode:characters_to_list(Message) of
-        List when is_list(List) -> length(List) =< ?MAX_MESSAGE_CHARS;
-        _ -> false
-    end.
-
-publish_call(Type, Msg, Username, GroupId) ->
-    CallId = maps:get(<<"call_id">>, Msg, <<>>),
-    case is_binary(CallId) andalso byte_size(CallId) > 0 andalso byte_size(CallId) =< 80 of
-        false ->
-            ok;
+member_or_error(Username, GuestId, GroupId) ->
+    case valid_identity(Username, GuestId) of
+        false -> {error, expired_guest};
         true ->
-            Out = #{
-                type => Type,
-                call_id => CallId,
-                from => Username,
-                username => Username,
-                group_id => GroupId
-            },
-            Out1 = copy_optional(Msg, Out, [
-                {<<"to">>, to},
-                {<<"media">>, media},
-                {<<"sdp">>, sdp},
-                {<<"candidate">>, candidate}
-            ]),
-            chat_redis:publish(chat_config:chat_channel(), jsone:encode(Out1))
+            case chat_redis:is_member(GroupId, Username) of
+                true -> {ok, Username, GuestId};
+                false -> {error, not_member}
+            end
     end.
 
-copy_optional(_Src, Dest, []) ->
-    Dest;
-copy_optional(Src, Dest, [{BinKey, AtomKey} | Rest]) ->
-    case maps:get(BinKey, Src, undefined) of
-        undefined -> copy_optional(Src, Dest, Rest);
-        Value -> copy_optional(Src, Dest#{AtomKey => Value}, Rest)
-    end.
+valid_identity(Username, undefined) ->
+    re:run(Username, <<"^guest_[0-9a-f]{24}\\z">>, [{capture, none}]) =/= match;
+valid_identity(Username, GuestId) when is_integer(GuestId), GuestId > 0 ->
+    chat_redis:guest_active(Username, GuestId);
+valid_identity(_, _) ->
+    false.
+
+active_session(#{username := Username, guest_id := GuestId}) ->
+    valid_identity(Username, GuestId);
+active_session(_) ->
+    false.
+
+with_guest(Payload, undefined) -> Payload;
+with_guest(Payload, GuestId) -> Payload#{guest_id => GuestId}.
+
+message_ok(<<"e2ee:v1:", _/binary>> = Message) ->
+    byte_size(Message) =< 21424 andalso
+        re:run(Message, <<"^e2ee:v1:[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{16}\\.[A-Za-z0-9_-]{23,21355}\\z">>,
+            [{capture, none}]) =:= match;
+message_ok(<<"e2ee:v2:", Payload/binary>> = Message) ->
+    byte_size(Message) =< ?MAX_ENCRYPTED_MESSAGE_BYTES andalso
+        re:run(Payload, <<"^[A-Za-z0-9_-]+\\z">>, [{capture, none}]) =:= match;
+message_ok(_) ->
+    false.
 
 parse_group_id(Value) when is_integer(Value), Value > 0 ->
     Value;
 parse_group_id(Value) when is_binary(Value) ->
     try binary_to_integer(Value) of
         Id when Id > 0 -> Id;
-        _ -> 1
+        _ -> undefined
     catch
-        _:_ -> 1
+        _:_ -> undefined
     end;
 parse_group_id(_) ->
-    1.
+    undefined.
 
 receipt_ids(Payload) ->
     Raw = case maps:get(<<"ids">>, Payload, undefined) of

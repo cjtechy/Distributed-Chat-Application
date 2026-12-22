@@ -33,7 +33,7 @@ export LOAD_AUTH_MODE="${LOAD_AUTH_MODE:-token}"
 export LOAD_TOKEN_FILE="$TOKEN_FILE"
 export LOAD_ROOM_MODE="$MODE"
 export LOAD_GROUP_COUNT="$GROUPS"
-export LOAD_REGISTER_TIMEOUT="${LOAD_REGISTER_TIMEOUT:-120}"
+export LOAD_GUEST_TIMEOUT="${LOAD_GUEST_TIMEOUT:-120}"
 
 echo "Rooms load test"
 echo "  mode:    $MODE  (groups | direct | mixed)"

@@ -1,5 +1,5 @@
 # WebSocket load test - targets N concurrent WS connections (default 2000).
-# Pre-seeds users + JWT tokens once, then ramps WS-only (no HTTP auth during ramp).
+# Pre-seeds guests and JWT tokens. Each socket requests its own room ticket.
 #
 # Usage:
 #   .\test\ws-load.ps1
@@ -15,8 +15,6 @@ param(
     [int]$MaxP95Ms = 2000,
     [double]$MaxFailRatio = 0.02,
     [int]$MaxRuntimeSec = 3600,
-    [string]$UserPrefix = "load_ws",
-    [string]$Password = "loadpass123",
     [int]$SeedWorkers = 8,
     [switch]$SkipSeed
 )
@@ -54,8 +52,6 @@ if (-not $SkipSeed) {
     & $python (Join-Path $testDir "seed_load_users.py") `
         --host $HostUrl `
         --count $WsConnections `
-        --prefix $UserPrefix `
-        --password $Password `
         --workers $SeedWorkers `
         --tokens-out $tokenFile
     if ($LASTEXITCODE -ne 0) {
@@ -72,9 +68,6 @@ elseif (-not (Test-Path $tokenFile)) {
 $env:LOAD_WS_ONLY = "1"
 $env:LOAD_AUTH_MODE = "token"
 $env:LOAD_TOKEN_FILE = $tokenFile
-$env:LOAD_USER_PREFIX = $UserPrefix
-$env:LOAD_USER_COUNT = "$WsConnections"
-$env:LOAD_PASSWORD = $Password
 $env:LOAD_START_USERS = "$StartUsers"
 $env:LOAD_MAX_USERS = "$WsConnections"
 $env:LOAD_SPAWN_RATE = "$SpawnRate"
