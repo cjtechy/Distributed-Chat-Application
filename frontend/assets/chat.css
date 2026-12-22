@@ -287,6 +287,7 @@ a {
   font-size: 0.78rem;
   color: var(--text3);
   min-width: 0;
+  max-width: 100%;
 }
 
 .connection-status-indicator {
@@ -362,11 +363,6 @@ a {
 
 #status.is-animating {
   animation: presence-in 0.42s var(--silk);
-}
-
-#status.is-typing {
-  overflow: visible;
-  text-overflow: clip;
 }
 
 #status.is-typing::after {

@@ -134,15 +134,15 @@
           if (!response.ok) return;
           const group = await response.json();
           const next = Boolean(group.online);
-          const departureChanged = currentIsStranger && !strangerLeft && group.stranger_left;
           const onlineChanged = next !== peerOnline;
+          const lastSeenChanged = !next && group.last_seen && group.last_seen !== peerLastSeen;
           if (group.last_seen) peerLastSeen = group.last_seen;
-          if (departureChanged) strangerLeft = true;
           if (onlineChanged) {
             peerOnline = next;
             if (peerOnline) markOwnMessagesDelivered();
           }
-          if (onlineChanged || departureChanged) updateOnlineList();
+          const departureChanged = group.stranger_left && markStrangerLeft();
+          if (onlineChanged || lastSeenChanged || departureChanged) updateOnlineList();
         } catch {
           // Keep the last known presence if this poll fails.
         }
@@ -618,6 +618,13 @@
       return "last seen recently";
     }
 
+    function markStrangerLeft() {
+      if (!currentIsStranger || strangerLeft) return false;
+      strangerLeft = true;
+      window.dispatchEvent(new CustomEvent("chat:stranger-left", { detail: { groupId } }));
+      return true;
+    }
+
     function updateOnlineList() {
       const others = [...onlineUsers].filter((name) => name !== username).sort();
       const allOnline = username ? [username, ...others] : [...onlineUsers].sort();
@@ -637,8 +644,7 @@
       }
 
       if (currentIsDirect) {
-        if (currentPeer && others.indexOf(currentPeer) >= 0) peerOnline = true;
-        presenceText = currentIsStranger ? "Connected" : peerPresenceLabel();
+        presenceText = peerPresenceLabel();
       } else if (others.length === 0) {
         presenceText = username ? "You're the only one here" : "No one online";
       } else if (others.length === 1) {
@@ -1335,10 +1341,7 @@
         return;
       }
       if (data.type === "stranger_left") {
-        if (currentIsStranger) {
-          strangerLeft = true;
-          updateOnlineList();
-        }
+        if (markStrangerLeft()) updateOnlineList();
         return;
       }
       if (data.type === "group_full") {
@@ -1352,11 +1355,13 @@
       if (data.type === "online_list") {
         onlineUsers.clear();
         (data.users || []).forEach((name) => onlineUsers.add(name));
+        if (currentIsDirect && onlineUsers.has(currentPeer)) peerOnline = true;
         updateOnlineList();
         return;
       }
       if (data.type === "online") {
         onlineUsers.add(data.username);
+        if (currentIsDirect && data.username === currentPeer) peerOnline = true;
         updateOnlineList();
         return;
       }
@@ -1442,7 +1447,7 @@
       }
       currentPeer = isDirect ? (group && (group.peer || group.name) ? (group.peer || group.name) : "") : "";
       peerOnline = Boolean(isDirect && group && group.online);
-      peerLastSeen = isDirect && group ? (group.last_seen || group.last_at || "") : "";
+      peerLastSeen = isDirect ? (group.last_seen || "") : "";
       if (isDirect && peerOnline && typeof markOwnMessagesDelivered === "function") {
         markOwnMessagesDelivered();
       }

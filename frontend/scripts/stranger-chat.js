@@ -35,8 +35,22 @@
     status.classList.remove("is-searching");
     status.textContent = message;
     closeButton.textContent = "Close";
+    retryButton.textContent = "Retry";
     retryButton.hidden = !canRetry;
     if (canRetry) retryButton.focus();
+  }
+
+  function showMatch(groupId) {
+    currentSearch = null;
+    status.classList.remove("is-searching");
+    status.textContent = "Stranger found";
+    closeButton.textContent = "Open chat";
+    retryButton.hidden = true;
+    const timer = setTimeout(() => dialog.close(), 1500);
+    dialog.addEventListener("close", () => {
+      clearTimeout(timer);
+      window.location.assign(`/console/chat?group=${encodeURIComponent(groupId)}`);
+    }, { once: true });
   }
 
   dialog.addEventListener("close", () => {
@@ -66,9 +80,7 @@
       }
       if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not start the search.");
       if (result.status === "matched") {
-        currentSearch = null;
-        dialog.close();
-        window.location.assign(`/console/chat?group=${encodeURIComponent(result.group_id)}`);
+        showMatch(result.group_id);
         return;
       }
       if (result.status === "expired") {
@@ -99,6 +111,19 @@
 
   retryButton.addEventListener("click", () => {
     if (dialog.open && !retryButton.hidden) startSearch(previousGroup);
+  });
+
+  window.addEventListener("chat:stranger-left", (event) => {
+    const groupId = event.detail.groupId;
+    if (dialog.open || currentSearch || previousGroup === groupId) return;
+    previousGroup = groupId;
+    status.classList.remove("is-searching");
+    status.textContent = "Stranger left. Find someone else to chat with?";
+    closeButton.textContent = "Close";
+    retryButton.textContent = "Find next stranger";
+    retryButton.hidden = false;
+    dialog.showModal();
+    retryButton.focus();
   });
 
   buttons.forEach((button) => {
