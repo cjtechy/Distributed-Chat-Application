@@ -55,6 +55,7 @@ from app.database import (
     list_active_chats,
     list_direct_chats,
     list_encryption_devices,
+    list_chat_feedback_comments,
     list_groups,
     list_group_memberships,
     list_group_usernames,
@@ -73,6 +74,7 @@ from app.database import (
     release_guest_usernames,
     sanitize_postgres_error,
     save_chat_feedback,
+    save_chat_feedback_comment,
     search_stranger,
     set_member_admin,
     set_video_calls_enabled,
@@ -94,6 +96,7 @@ from app.models import (
     AuthResponse,
     CallSignalRequest,
     ChatFeedbackRequest,
+    ChatFeedbackTextRequest,
     ChatMessage,
     CreateGroupRequest,
     DirectChatRequest,
@@ -995,6 +998,20 @@ async def submit_chat_feedback(
     return {"ok": True}
 
 
+@api_v1.post("/strangers/{group_id}/feedback-text")
+async def submit_chat_feedback_text(
+    payload: ChatFeedbackTextRequest,
+    group_id: int = Path(gt=0, le=2147483647),
+    identity: tuple[str, int] = Depends(get_guest_identity),
+):
+    feedback_text = payload.feedback_text.strip()
+    if not feedback_text:
+        raise HTTPException(status_code=422, detail="Feedback text cannot be empty.")
+    if not await save_chat_feedback_comment(group_id, payload.feedback_round, identity[1], feedback_text):
+        raise HTTPException(status_code=404, detail="Feedback is unavailable for this chat.")
+    return {"ok": True}
+
+
 @api_v1.get("/messages")
 async def messages(
     username: str = Depends(get_current_user),
@@ -1110,6 +1127,11 @@ async def admin_overview(admin: dict = Depends(get_current_admin)):
         "redis": await redis_status(),
         "message_writer_queue": message_writer.queue_depth,
     }
+
+
+@api_v1.get("/admin/chat-feedback")
+async def admin_chat_feedback(_admin: dict = Depends(get_current_admin)):
+    return await list_chat_feedback_comments()
 
 
 @api_v1.patch("/admin/video-calls")

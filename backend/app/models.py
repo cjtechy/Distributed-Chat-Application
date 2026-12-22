@@ -96,3 +96,8 @@ class StrangerSearchRequest(BaseModel):
 class ChatFeedbackRequest(BaseModel):
     feedback_round: int = Field(ge=0, le=2147483647)
     positive: bool = Field(strict=True)
+
+
+class ChatFeedbackTextRequest(BaseModel):
+    feedback_round: int = Field(ge=0, le=2147483647)
+    feedback_text: str = Field(min_length=1, max_length=1000)

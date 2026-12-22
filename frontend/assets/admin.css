@@ -381,6 +381,68 @@ body.admin-dash > .skip-link,
   margin-top: 11px;
 }
 
+.admin-card-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-card h3 + .admin-card-heading {
+  margin-top: 0;
+}
+
+.admin-card-heading .btn-ghost {
+  flex: 0 0 auto;
+  min-height: 32px;
+  padding: 5px 10px;
+  font-size: 0.76rem;
+}
+
+.admin-chat-comments {
+  display: grid;
+  max-height: 24rem;
+  gap: 8px;
+  overflow: auto;
+  margin: 0;
+  padding: 0 4px 0 0;
+  list-style: none;
+}
+
+.admin-chat-comments li {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--admin-line);
+  border-radius: 8px;
+  background: #111613;
+}
+
+.admin-chat-comments li.empty {
+  border: 0;
+  background: transparent;
+  color: var(--admin-muted);
+}
+
+.admin-chat-comments li.bad {
+  color: #ffc0c0;
+}
+
+.admin-chat-comments p {
+  margin: 0;
+  color: var(--admin-text);
+  font-size: 0.84rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.admin-chat-comments time {
+  display: block;
+  margin-top: 7px;
+  color: var(--admin-muted);
+  font-size: 0.72rem;
+}
+
 .admin-setting {
   justify-content: flex-start;
   width: fit-content;

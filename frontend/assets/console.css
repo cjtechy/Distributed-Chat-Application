@@ -1251,6 +1251,40 @@ body.console-chat .console-main {
   border-color: var(--sky);
 }
 
+.chat-feedback-comment {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.chat-feedback-comment label {
+  font-size: 0.84rem;
+  font-weight: 650;
+}
+
+.chat-feedback-comment textarea {
+  min-height: 76px;
+  margin: 0;
+  border: 1px solid var(--border2);
+  border-radius: 10px;
+  resize: vertical;
+}
+
+.chat-feedback-comment button {
+  width: fit-content;
+  height: auto;
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: 10px;
+  font-size: 0.82rem;
+}
+
+.chat-feedback-comment-status {
+  min-height: 1.2em;
+  margin: 0 !important;
+  font-size: 0.8rem !important;
+}
+
 .conversation-dialog[open] .stranger-search-status.is-searching {
   display: flex;
   align-items: center;

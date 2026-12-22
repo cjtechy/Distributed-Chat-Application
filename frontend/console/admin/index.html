@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Admin — Distributed Chat</title>
   <link rel="stylesheet" href="/assets/auth.css?v=image-captcha">
-  <link rel="stylesheet" href="/assets/console.css?v=layout">
-  <link rel="stylesheet" href="/assets/admin.css?v=dashboard-layout">
+  <link rel="stylesheet" href="/assets/console.css?v=written-feedback">
+  <link rel="stylesheet" href="/assets/admin.css?v=written-feedback">
 </head>
 <body class="admin-auth">
   <a class="skip-link" href="#login-username">Skip to admin sign in</a>
@@ -136,6 +136,16 @@
             <p id="admin-chat-feedback">Loading feedback…</p>
           </article>
           <article class="admin-card">
+            <div class="admin-card-heading">
+              <h3>Written feedback</h3>
+              <button id="refresh-chat-feedback" class="btn-ghost" type="button">Refresh</button>
+            </div>
+            <p class="admin-feedback">Recent notes sent by users after stranger chats.</p>
+            <ul id="admin-chat-comments" class="admin-chat-comments" aria-live="polite">
+              <li class="empty">Loading feedback…</li>
+            </ul>
+          </article>
+          <article class="admin-card">
             <h3>System health</h3>
             <p class="health" id="health">Checking…</p>
           </article>
@@ -224,6 +234,6 @@
   <script src="/scripts/http.js"></script>
   <script src="/scripts/console.js?v=login-page"></script>
   <script src="/scripts/captcha.js?v=uppercase-answer"></script>
-  <script src="/scripts/admin.js?v=stranger-feedback"></script>
+  <script src="/scripts/admin.js?v=written-feedback"></script>
 </body>
 </html>

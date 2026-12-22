@@ -22,6 +22,7 @@
   var chatsDialog = document.getElementById("admin-chats-dialog");
   var dashboardError = document.getElementById("admin-dashboard-error");
   var chatFeedback = document.getElementById("admin-chat-feedback");
+  var refreshChatFeedback = document.getElementById("refresh-chat-feedback");
   var viewLinks = document.querySelectorAll("[data-admin-view]");
 
   function showError(text) {
@@ -51,6 +52,7 @@
 
   function setDashboardLoading() {
     if (chatFeedback) chatFeedback.textContent = "Loading feedback…";
+    setHtml("admin-chat-comments", '<li class="empty">Loading feedback…</li>');
     setHtml(
       "stats",
       '<div class="stat-card is-loading"><b>...</b><span>Members</span></div>' +
@@ -208,6 +210,28 @@
     );
   }
 
+  async function loadWrittenFeedback() {
+    var comments = await api("/admin/chat-feedback");
+    if (!comments.length) {
+      setHtml("admin-chat-comments", '<li class="empty">No written feedback yet.</li>');
+      return;
+    }
+    setHtml(
+      "admin-chat-comments",
+      comments.map(function (comment) {
+        return (
+          "<li><p>" +
+          escapeHtml(comment.feedback_text) +
+          '</p><time datetime="' +
+          escapeHtml(comment.created_at) +
+          '">' +
+          escapeHtml(formatTime(comment.created_at)) +
+          "</time></li>"
+        );
+      }).join("")
+    );
+  }
+
   async function loadMembers() {
     var members = await api("/admin/members");
     if (!members.length) {
@@ -293,6 +317,10 @@
           setHtml("online", '<li class="empty">Online status unavailable</li>');
         }
       }),
+      loadWrittenFeedback().catch(function (err) {
+        if (err.auth) authError = err;
+        else setHtml("admin-chat-comments", '<li class="empty bad">' + escapeHtml(err.message || "Could not load written feedback.") + "</li>");
+      }),
       loadMembers().catch(function (err) {
         if (err.auth) authError = err;
         else setHtml("members", panelState(err.message || "Could not load members.", "bad"));
@@ -303,6 +331,20 @@
       }),
     ]);
     if (authError) showLogin(authError.message);
+  }
+
+  if (refreshChatFeedback) {
+    refreshChatFeedback.addEventListener("click", async function () {
+      refreshChatFeedback.disabled = true;
+      try {
+        await loadWrittenFeedback();
+      } catch (err) {
+        if (err.auth) showLogin(err.message);
+        else setHtml("admin-chat-comments", '<li class="empty bad">' + escapeHtml(err.message || "Could not load written feedback.") + "</li>");
+      } finally {
+        refreshChatFeedback.disabled = false;
+      }
+    });
   }
 
   document.getElementById("members").addEventListener("click", async function (event) {

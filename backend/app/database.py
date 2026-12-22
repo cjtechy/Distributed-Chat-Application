@@ -414,6 +414,20 @@ async def setup_chat_feedback(conn) -> None:
         )
     """)
     await conn.execute("""
+        CREATE TABLE IF NOT EXISTS chat_feedback_comments (
+            id BIGSERIAL PRIMARY KEY,
+            group_id INTEGER NOT NULL,
+            feedback_round INTEGER NOT NULL,
+            guest_id INTEGER NOT NULL,
+            feedback_text TEXT NOT NULL,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (group_id, feedback_round, guest_id)
+        )
+    """)
+    await conn.execute(
+        "CREATE INDEX IF NOT EXISTS chat_feedback_comments_created_at ON chat_feedback_comments (created_at DESC)"
+    )
+    await conn.execute("""
         CREATE OR REPLACE FUNCTION open_chat_feedback() RETURNS trigger LANGUAGE plpgsql AS $$
         BEGIN
             INSERT INTO chat_feedback_slots (group_id, feedback_round, guest_id, expires_at)
@@ -480,6 +494,63 @@ async def chat_feedback_totals() -> dict:
         """)
         positive, negative = await result.fetchone()
     return {"positive": positive, "negative": negative}
+
+
+async def save_chat_feedback_comment(
+    group_id: int, feedback_round: int, guest_id: int, feedback_text: str
+) -> bool:
+    assert pool is not None
+    async with pool.connection() as conn:
+        result = await conn.execute(
+            """
+            INSERT INTO chat_feedback_comments (group_id, feedback_round, guest_id, feedback_text)
+            SELECT %s, %s, %s, %s
+            WHERE EXISTS (
+                SELECT 1 FROM chat_feedback_slots
+                WHERE group_id = %s AND feedback_round = %s AND guest_id = %s
+                  AND expires_at > clock_timestamp()
+            )
+            ON CONFLICT (group_id, feedback_round, guest_id) DO NOTHING
+            RETURNING id
+            """,
+            (
+                group_id,
+                feedback_round,
+                guest_id,
+                feedback_text,
+                group_id,
+                feedback_round,
+                guest_id,
+            ),
+        )
+        if await result.fetchone():
+            await conn.commit()
+            return True
+
+        existing = await conn.execute(
+            """
+            SELECT 1 FROM chat_feedback_comments
+            WHERE group_id = %s AND feedback_round = %s AND guest_id = %s
+            """,
+            (group_id, feedback_round, guest_id),
+        )
+        return bool(await existing.fetchone())
+
+
+async def list_chat_feedback_comments(limit: int = 100) -> list[dict]:
+    assert pool is not None
+    async with pool.connection() as conn:
+        result = await conn.execute(
+            """
+            SELECT feedback_text, created_at
+            FROM chat_feedback_comments
+            ORDER BY created_at DESC, id DESC
+            LIMIT %s
+            """,
+            (limit,),
+        )
+        rows = await result.fetchall()
+    return [{"feedback_text": text, "created_at": created_at} for text, created_at in rows]
 
 
 async def expire_idle_chats() -> None:

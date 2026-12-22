@@ -16,18 +16,27 @@
     '<fieldset><legend>How was that chat?</legend>' +
     '<button type="button" data-rating="positive" aria-label="Thumbs up">👍</button>' +
     '<button type="button" data-rating="negative" aria-label="Thumbs down">👎</button></fieldset>' +
-    '<p class="chat-feedback-status" role="status"></p></div>' +
+    '<p class="chat-feedback-status" role="status"></p>' +
+    '<form class="chat-feedback-comment">' +
+    '<label for="chat-feedback-comment-text">Send a note to the developer (optional)</label>' +
+    '<textarea id="chat-feedback-comment-text" maxlength="1000" rows="3" placeholder="What should we know?"></textarea>' +
+    '<button class="btn-ghost" type="submit">Send note</button>' +
+    '<p class="chat-feedback-comment-status" role="status"></p></form></div>' +
     '<form method="dialog" class="app-dialog-actions">' +
     '<button class="btn-ghost" type="submit">Cancel</button>' +
     '<button class="btn-ghost stranger-search-retry" type="button" hidden>Retry</button></form>';
   document.body.appendChild(dialog);
 
   const status = dialog.querySelector("[role=status]");
-  const closeButton = dialog.querySelector('button[type="submit"]');
+  const closeButton = dialog.querySelector(".app-dialog-actions button[type='submit']");
   const retryButton = dialog.querySelector(".stranger-search-retry");
   const feedback = dialog.querySelector(".chat-feedback");
   const ratingControls = feedback.querySelector("fieldset");
   const ratingStatus = feedback.querySelector(".chat-feedback-status");
+  const feedbackCommentForm = feedback.querySelector(".chat-feedback-comment");
+  const feedbackCommentInput = feedback.querySelector("#chat-feedback-comment-text");
+  const feedbackCommentButton = feedbackCommentForm.querySelector('button[type="submit"]');
+  const feedbackCommentStatus = feedback.querySelector(".chat-feedback-comment-status");
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   let currentSearch = null;
   let previousGroup = null;
@@ -59,7 +68,10 @@
     closeButton.textContent = "Open chat";
     retryButton.hidden = true;
     matchedGroup = groupId;
-    if (feedback.hidden || feedbackOffer.rated) matchTimer = setTimeout(() => dialog.close(), 1500);
+    const commentPending = feedbackCommentInput.value.trim() && !feedbackOffer?.commentSubmitted;
+    if (feedback.hidden || ((feedbackOffer?.rated || feedbackOffer?.commentSubmitted) && !commentPending)) {
+      matchTimer = setTimeout(() => dialog.close(), 1500);
+    }
   }
 
   dialog.addEventListener("close", () => {
@@ -99,13 +111,49 @@
     }
   });
 
+  feedbackCommentForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const offer = feedbackOffer;
+    const feedbackText = feedbackCommentInput.value.trim();
+    if (!offer || !feedbackText || offer.commentSubmitted || feedbackCommentButton.disabled) return;
+
+    feedbackCommentButton.disabled = true;
+    feedbackCommentInput.disabled = true;
+    feedbackCommentStatus.textContent = "Sending your note…";
+    try {
+      const response = await fetch(`${api}/strangers/${offer.groupId}/feedback-text`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ feedback_round: offer.feedbackRound, feedback_text: feedbackText }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(typeof result.detail === "string" ? result.detail : "Could not send your note. Try again.");
+      }
+      offer.commentSubmitted = true;
+      feedbackCommentButton.hidden = true;
+      feedbackCommentStatus.textContent = "Thanks. Your note was sent to the developers.";
+    } catch (error) {
+      feedbackCommentInput.disabled = false;
+      feedbackCommentStatus.textContent = error.message || "Could not send your note. Try again.";
+    } finally {
+      feedbackCommentButton.disabled = false;
+    }
+  });
+
   function offerFeedback(groupId, feedbackRound) {
     if (!Number.isInteger(feedbackRound) || feedbackRound < 0) return;
     if (feedbackOffer?.groupId === groupId && feedbackOffer.feedbackRound === feedbackRound) return;
-    feedbackOffer = { groupId, feedbackRound, rated: false };
+    feedbackOffer = { groupId, feedbackRound, rated: false, commentSubmitted: false };
     feedback.hidden = false;
     ratingControls.hidden = false;
+    ratingControls.disabled = false;
     ratingStatus.textContent = "";
+    feedbackCommentInput.value = "";
+    feedbackCommentInput.disabled = false;
+    feedbackCommentButton.hidden = false;
+    feedbackCommentButton.disabled = false;
+    feedbackCommentStatus.textContent = "";
     clearTimeout(matchTimer);
   }
 
