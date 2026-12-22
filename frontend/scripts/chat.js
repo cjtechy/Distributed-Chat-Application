@@ -31,6 +31,10 @@
     const scrollBottomBtn = document.getElementById("scroll-bottom-btn");
     const scrollBottomCount = document.getElementById("scroll-bottom-count");
     const chatForm = document.getElementById("chat-form");
+    const replyPreviewEl = document.getElementById("reply-preview");
+    const replyPreviewNameEl = document.getElementById("reply-preview-name");
+    const replyPreviewTextEl = document.getElementById("reply-preview-text");
+    const cancelReplyEl = document.getElementById("cancel-reply");
     const legacyEncryption = window.messageEncryption;
     const encryptionButton = document.getElementById("encryption-btn");
     const encryptionDialog = document.getElementById("encryption-dialog");
@@ -72,6 +76,9 @@
     let presencePollTimer = null;
     let preparingMessage = false;
     let reviewedDevices = [];
+    let selectedReply = null;
+    let replyGesture = null;
+    const REPLY_MESSAGE_TYPE = "distributed-chat-reply-v1";
 
     function encryptionRoom() {
       return { server: API_BASE, username, id: groupId };
@@ -117,13 +124,84 @@
       if (typeof data.message !== "string" || !data.message.startsWith("e2ee:")) return data;
       const wireMessage = data.message;
       try {
-        const message = wireMessage.startsWith("e2ee:v2:")
+        const plaintext = wireMessage.startsWith("e2ee:v2:")
           ? await (await window.chatDeviceEncryption()).decrypt(groupId, data.username, wireMessage)
           : await decryptLegacyMessage(data);
-        return { ...data, message, wireMessage };
+        const content = parseMessageContent(plaintext);
+        return { ...data, ...content, wireMessage };
       } catch {
         return { ...data, message: "Encrypted message · Unreadable on this device", wireMessage, locked: true };
       }
+    }
+
+    function parseMessageContent(plaintext) {
+      try {
+        const content = JSON.parse(plaintext);
+        const replyTo = content?.reply_to;
+        const id = String(replyTo?.id ?? "");
+        if (
+          content?.__chat_message_type === REPLY_MESSAGE_TYPE &&
+          typeof content.message === "string" &&
+          content.message.length <= 4000 &&
+          /^[1-9]\d{0,9}$/.test(id) &&
+          Number(id) <= 2147483647 &&
+          typeof replyTo.username === "string" &&
+          typeof replyTo.text === "string" &&
+          replyTo.text.length <= 300
+        ) {
+          return {
+            message: content.message,
+            replyTo: { id, username: replyTo.username, text: replyTo.text },
+          };
+        }
+      } catch {
+        // Ordinary messages are not JSON envelopes.
+      }
+      return { message: plaintext };
+    }
+
+    function serializeMessageContent(message, replyTo) {
+      if (!replyTo) return message;
+      return JSON.stringify({
+        __chat_message_type: REPLY_MESSAGE_TYPE,
+        message,
+        reply_to: replyTo,
+      });
+    }
+
+    function updateReplyPreview() {
+      if (!replyPreviewEl) return;
+      replyPreviewEl.hidden = !selectedReply;
+      if (!selectedReply) return;
+      replyPreviewNameEl.textContent = selectedReply.username;
+      replyPreviewTextEl.textContent = selectedReply.text;
+    }
+
+    function selectReplyFromRow(row) {
+      const id = row?.dataset.messageId;
+      const text = row?.querySelector(".text")?.textContent;
+      if (!id || !text || row.classList.contains("pending")) return;
+      selectedReply = {
+        id,
+        username: row.dataset.username || "Unknown",
+        text: text.slice(0, 300),
+      };
+      updateReplyPreview();
+      messageEl?.focus();
+    }
+
+    function jumpToReplyTarget(id) {
+      if (!/^[1-9]\d*$/.test(id)) return;
+      const target = document.getElementById(`message-${id}`);
+      if (!target) return;
+      target.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        block: "center",
+      });
+      target.classList.remove("reply-highlight");
+      void target.offsetWidth;
+      target.classList.add("reply-highlight");
+      setTimeout(() => target.classList.remove("reply-highlight"), 1400);
     }
 
     function startPresencePoll() {
@@ -1071,7 +1149,9 @@
 
       row.dataset.username = data.username || "";
       row.dataset.createdAt = data.created_at || "";
+      row.dataset.messageId = String(data.id || "").startsWith("pending-") ? "" : String(data.id || "");
       row.wireMessage = data.wireMessage;
+      row.replyTo = data.replyTo || null;
       row.className = `message-row ${isOwn ? "sent" : "received"}`;
       if (isPendingStatus(status)) {
         row.classList.add("pending");
@@ -1079,11 +1159,19 @@
 
       const sender = isOwn ? "" : `<div class="sender">${escapeHtml(data.username)}</div>`;
       const canEdit = isOwn && !isPendingStatus(status) && data.id && !String(data.id).startsWith("pending-");
-      const actions = canEdit
+      const canReply = data.id && !String(data.id).startsWith("pending-");
+      const actions = canEdit || canReply
         ? `<span class="actions">
-            ${data.locked ? "" : `<button type="button" class="edit-btn" data-id="${data.id}">Edit</button>`}
-            <button type="button" class="delete-btn" data-id="${data.id}">Delete</button>
+            ${canReply ? `<button type="button" class="reply-btn" data-id="${escapeHtml(data.id)}">Reply</button>` : ""}
+            ${canEdit && !data.locked ? `<button type="button" class="edit-btn" data-id="${escapeHtml(data.id)}">Edit</button>` : ""}
+            ${canEdit ? `<button type="button" class="delete-btn" data-id="${escapeHtml(data.id)}">Delete</button>` : ""}
           </span>`
+        : "";
+      const replyQuote = data.replyTo
+        ? `<button type="button" class="reply-quote" data-reply-target="${escapeHtml(data.replyTo.id)}" aria-label="Jump to message from ${escapeHtml(data.replyTo.username)}">
+            <span class="reply-quote-sender">${escapeHtml(data.replyTo.username)}</span>
+            <span class="reply-quote-text">${escapeHtml(data.replyTo.text)}</span>
+          </button>`
         : "";
       const sendStatus = isOwn
         ? `<button type="button" class="send-status ${status}" ${
@@ -1094,6 +1182,7 @@
       row.innerHTML = `
         <div class="bubble">
           ${sender}
+          ${replyQuote}
           <div class="text">${escapeHtml(data.message)}</div>
           <div class="meta">
             ${!data.wireMessage && !isPendingStatus(status) ? '<span class="time">Unencrypted</span>' : ""}
@@ -1157,6 +1246,7 @@
         id,
         username,
         message: pending.message,
+        replyTo: pending.replyTo,
         wireMessage: pending.wireMessage,
         created_at: pending.created_at,
         status,
@@ -1222,6 +1312,7 @@
             id,
             username,
             message: pending.message,
+            replyTo: pending.replyTo,
             wireMessage: pending.wireMessage,
             created_at: pending.created_at,
             status: pending.status || "retrying",
@@ -1257,9 +1348,16 @@
 
       const trimmed = newText.trim();
       if (!trimmed || trimmed === currentText) return;
+      if (trimmed.length > 4000) {
+        addSystemMessage("Messages must contain between 1 and 4000 characters.");
+        return;
+      }
       let wireMessage;
       try {
-        wireMessage = await (await window.chatDeviceEncryption()).encrypt(groupId, trimmed);
+        wireMessage = await (await window.chatDeviceEncryption()).encrypt(
+          groupId,
+          serializeMessageContent(trimmed, item.replyTo)
+        );
       } catch (error) {
         addSystemMessage(error.message);
         if (error.review) openEncryption();
@@ -2104,6 +2202,11 @@
       const target = event.target;
       if (!(target instanceof HTMLButtonElement)) return;
 
+      if (target.classList.contains("reply-quote")) {
+        jumpToReplyTarget(target.dataset.replyTarget || "");
+        return;
+      }
+
       if (target.classList.contains("send-status") && target.dataset.retry) {
         const pendingId = target.dataset.retry;
         if (pendingMessages.has(pendingId) && target.classList.contains("failed")) {
@@ -2115,12 +2218,69 @@
       const messageId = target.dataset.id;
       if (!messageId) return;
 
-      if (target.classList.contains("edit-btn")) {
+      if (target.classList.contains("reply-btn")) {
+        selectReplyFromRow(target.closest(".message-row"));
+      } else if (target.classList.contains("edit-btn")) {
         editMessage(messageId);
       } else if (target.classList.contains("delete-btn")) {
         deleteMessageById(messageId);
       }
     });
+
+    if (cancelReplyEl) {
+      cancelReplyEl.addEventListener("click", () => {
+        selectedReply = null;
+        updateReplyPreview();
+        messageEl?.focus();
+      });
+    }
+
+    function finishReplyGesture(event, shouldReply) {
+      if (!replyGesture || event.pointerId !== replyGesture.pointerId) return;
+      const { row, startX, startY } = replyGesture;
+      const deltaX = event.clientX - startX;
+      const deltaY = event.clientY - startY;
+      row.style.removeProperty("--reply-swipe-x");
+      row.classList.remove("is-reply-swiping");
+      replyGesture = null;
+      if (shouldReply && Math.abs(deltaX) >= 68 && Math.abs(deltaX) > Math.abs(deltaY) * 1.25) {
+        selectReplyFromRow(row);
+      }
+    }
+
+    if (messagesEl) {
+      messagesEl.addEventListener("pointerdown", (event) => {
+        if (
+          event.pointerType === "mouse" ||
+          event.button !== 0 ||
+          !(event.target instanceof Element) ||
+          event.target.closest("button")
+        ) return;
+        const row = event.target.closest(".message-row");
+        if (!row?.dataset.messageId || row.classList.contains("pending")) return;
+        replyGesture = {
+          row,
+          pointerId: event.pointerId,
+          startX: event.clientX,
+          startY: event.clientY,
+        };
+      });
+      document.addEventListener("pointermove", (event) => {
+        if (!replyGesture || event.pointerId !== replyGesture.pointerId) return;
+        const deltaX = event.clientX - replyGesture.startX;
+        const deltaY = event.clientY - replyGesture.startY;
+        if (Math.abs(deltaY) > 12 && Math.abs(deltaY) > Math.abs(deltaX)) {
+          finishReplyGesture(event, false);
+          return;
+        }
+        if (Math.abs(deltaX) > 8) {
+          replyGesture.row.classList.add("is-reply-swiping");
+          replyGesture.row.style.setProperty("--reply-swipe-x", `${Math.max(-76, Math.min(76, deltaX))}px`);
+        }
+      });
+      document.addEventListener("pointerup", (event) => finishReplyGesture(event, true));
+      document.addEventListener("pointercancel", (event) => finishReplyGesture(event, false));
+    }
 
     if (encryptionDialog) {
       encryptionButton.addEventListener("click", openEncryption);
@@ -2135,12 +2295,20 @@
       const draft = messageEl.value;
       const message = draft.trim();
       if (!message || preparingMessage || !token || !username || !groupId || encryptionButton?.disabled) return;
+      if (message.length > 4000) {
+        addSystemMessage("Messages must contain between 1 and 4000 characters.");
+        return;
+      }
       const room = encryptionRoom();
       const session = token;
+      const replyTo = selectedReply;
       preparingMessage = true;
       let wireMessage;
       try {
-        wireMessage = await (await window.chatDeviceEncryption()).encrypt(room.id, message);
+        wireMessage = await (await window.chatDeviceEncryption()).encrypt(
+          room.id,
+          serializeMessageContent(message, replyTo)
+        );
       } catch (error) {
         addSystemMessage(error.message);
         if (error.review) openEncryption();
@@ -2154,11 +2322,16 @@
       const id = `pending-${Date.now()}-${pendingSeq}`;
       pendingMessages.set(id, {
         message,
+        replyTo,
         wireMessage,
         created_at: new Date().toISOString(),
         status: "sending",
         timer: null,
       });
+      if (selectedReply === replyTo) {
+        selectedReply = null;
+        updateReplyPreview();
+      }
       if (messageEl.value === draft) messageEl.value = "";
       syncComposeButtons();
       messageEl.focus();

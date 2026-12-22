@@ -12,6 +12,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder("utf-8", { fatal: true });
 const encryptionAlgorithm = { name: "ECDH", namedCurve: "P-256" };
 const signingAlgorithm = { name: "ECDSA", namedCurve: "P-256" };
+const MAX_MESSAGE_CONTENT_LENGTH = 30000;
 
 function encode(buffer) {
   const bytes = new Uint8Array(buffer);
@@ -160,7 +161,9 @@ export async function connectDeviceEncryption({ server, username, accountId = nu
   }
 
   async function encrypt(roomId, message) {
-    if (!message || message.length > 4000) throw new Error("Messages must contain between 1 and 4000 characters.");
+    if (!message || message.length > MAX_MESSAGE_CONTENT_LENGTH) {
+      throw new Error("The message content is too large to encrypt.");
+    }
     const { active, added, missing } = await directory(roomId);
     if (added.length) {
       const error = new Error("Review the new devices before sending a message.");
@@ -213,7 +216,7 @@ export async function connectDeviceEncryption({ server, username, accountId = nu
     const verified = await compactVerify(decoder.decode(plaintext), signingKey, { algorithms: ["ES256"] });
     const body = JSON.parse(decoder.decode(verified.payload));
     if (body.roomId !== roomId || body.server !== server || body.sender !== packet.sender ||
-        typeof body.message !== "string" || body.message.length > 4000) {
+        typeof body.message !== "string" || body.message.length > MAX_MESSAGE_CONTENT_LENGTH) {
       throw new Error("The encrypted message belongs to a different conversation.");
     }
     return body.message;

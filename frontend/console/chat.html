@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Chat — Distributed Chat</title>
   <link rel="stylesheet" href="/assets/console.css?v=stranger-feedback">
-  <link rel="stylesheet" href="/assets/chat.css?v=chat-peer-presence">
+  <link rel="stylesheet" href="/assets/chat.css?v=chat-reply">
 </head>
 <body class="console-chat">
   <div class="console-app">
@@ -159,6 +159,13 @@
             <footer class="chat-footer">
               <div id="typing-indicator"></div>
               <div id="stranger-status" role="status"></div>
+              <div id="reply-preview" class="reply-preview" hidden aria-live="polite">
+                <div class="reply-preview-copy">
+                  <span>Replying to <strong id="reply-preview-name"></strong></span>
+                  <span id="reply-preview-text"></span>
+                </div>
+                <button id="cancel-reply" type="button" aria-label="Cancel reply">×</button>
+              </div>
               <form id="chat-form" class="compose-bar">
                 <div class="compose-field">
                   <input id="message" type="text" placeholder="Type a message" autocomplete="off" maxlength="4000">
@@ -258,9 +265,9 @@
   <script src="/config.js"></script>
   <script src="/scripts/http.js"></script>
   <script src="/scripts/call.js?v=authorized-calls"></script>
-  <script src="/scripts/console.js?v=stranger-feedback"></script>
+  <script src="/scripts/console.js?v=chat-reply"></script>
   <script src="/scripts/message-encryption.js?v=legacy"></script>
-  <script src="/scripts/chat.js?v=stranger-country"></script>
+  <script src="/scripts/chat.js?v=chat-reply"></script>
   <script src="/scripts/stranger-chat.js?v=search-timeout-race"></script>
 </body>
 </html>

@@ -273,7 +273,7 @@
     var deviceEncryption;
     window.chatDeviceEncryption = function () {
       if (!deviceEncryption) {
-        deviceEncryption = import("/scripts/device-encryption.js?v=guest-expiry").then(function (module) {
+        deviceEncryption = import("/scripts/device-encryption.js?v=chat-reply").then(function (module) {
           return module.connectDeviceEncryption({
             server: API_BASE,
             username: username,

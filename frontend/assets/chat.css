@@ -570,6 +570,16 @@ a {
 .message-row {
   display: flex;
   margin-bottom: 6px;
+  touch-action: pan-y;
+  transform: translateX(var(--reply-swipe-x, 0));
+}
+
+.message-row.is-reply-swiping {
+  transition: none;
+}
+
+.message-row:not(.is-reply-swiping) {
+  transition: transform 0.18s ease-out;
 }
 
 .message-row.group-middle,
@@ -652,6 +662,45 @@ body.direct-chat .bubble .sender {
   white-space: pre-wrap;
   word-break: break-word;
   color: inherit;
+}
+
+.reply-quote {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin: 0 0 6px;
+  padding: 5px 8px;
+  border: 0;
+  border-left: 3px solid var(--sky);
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.14);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reply-quote-sender {
+  overflow: hidden;
+  color: var(--sky);
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reply-quote-text {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 0.78rem;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.message-row.reply-highlight .bubble {
+  outline: 2px solid var(--sky);
+  outline-offset: 2px;
 }
 
 .message-row.sent .bubble .text {
@@ -790,6 +839,10 @@ body.direct-chat .bubble .sender {
     transition: none;
   }
 
+  .message-row {
+    transition: none;
+  }
+
   .send-status.sending,
   .send-status.retrying {
     animation: none;
@@ -803,6 +856,10 @@ body.direct-chat .bubble .sender {
 }
 
 .bubble:hover .actions {
+  display: inline-flex;
+}
+
+.bubble:focus-within .actions {
   display: inline-flex;
 }
 
@@ -875,6 +932,59 @@ body.direct-chat .bubble .sender {
   color: var(--text2);
   font-size: 0.75rem;
   text-align: center;
+}
+
+.reply-preview {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 7px 10px;
+  border-left: 3px solid var(--sky);
+  border-radius: 6px;
+  background: var(--bg3);
+}
+
+.reply-preview[hidden] {
+  display: none;
+}
+
+.reply-preview-copy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+  color: var(--text2);
+  font-size: 0.76rem;
+}
+
+.reply-preview-copy > span:last-child {
+  overflow: hidden;
+  color: var(--text3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reply-preview-copy strong {
+  color: var(--sky);
+}
+
+.reply-preview button {
+  flex: 0 0 auto;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text2);
+  font-size: 1.35rem;
+  cursor: pointer;
+}
+
+.reply-preview button:hover {
+  background: var(--bg4);
+  color: var(--text);
 }
 
 .compose-bar {
