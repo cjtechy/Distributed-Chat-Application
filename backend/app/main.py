@@ -26,6 +26,7 @@ from app.auth import (
     verify_password,
 )
 from app.captcha import create_captcha, require_captcha
+from app.country import lookup_country, open_country_database
 from app.database import (
     GUEST_IDLE_SECONDS,
     cancel_stranger_search,
@@ -238,6 +239,7 @@ async def lifespan(app: FastAPI):
     global db_startup_error, inbound_task
 
     validate_secret_key()
+    app.state.country_database = open_country_database()
     db_startup_error = None
     expiry_task = None
     try:
@@ -263,6 +265,8 @@ async def lifespan(app: FastAPI):
     except Exception as exc:
         db_startup_error = sanitize_postgres_error(str(exc))
     yield
+    if app.state.country_database is not None:
+        app.state.country_database.close()
     if expiry_task:
         expiry_task.cancel()
         try:
@@ -943,9 +947,15 @@ async def find_stranger(
     guest_id = request.state.guest_id
     if guest_id is None:
         raise HTTPException(status_code=403, detail="Continue as a guest to chat with a stranger.")
+    country_code = None
     if payload.start:
         await record_guest_activity(username, guest_id)
-    match = await search_stranger(guest_id, username, payload.search_id, payload.start, payload.previous_group_id)
+        # Use the client address resolved by Uvicorn's trusted proxy configuration.
+        address = request.client.host if request.client else None
+        country_code = lookup_country(getattr(request.app.state, "country_database", None), address)
+    match = await search_stranger(
+        guest_id, username, payload.search_id, payload.start, payload.previous_group_id, country_code=country_code
+    )
     if match["status"] == "unavailable":
         raise HTTPException(status_code=409, detail="Your encryption device is not ready. Try again.")
     left_chat = match.get("left_chat")

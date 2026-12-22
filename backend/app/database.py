@@ -240,6 +240,7 @@ async def init_db() -> None:
         await conn.execute(
             "ALTER TABLE stranger_queue ADD COLUMN IF NOT EXISTS search_until TIMESTAMPTZ NOT NULL DEFAULT NOW()"
         )
+        await conn.execute("ALTER TABLE stranger_queue ADD COLUMN IF NOT EXISTS country_code VARCHAR(2)")
         await conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_stranger_search_until ON stranger_queue (search_until) WHERE matched_room IS NULL"
         )
@@ -247,7 +248,8 @@ async def init_db() -> None:
         await conn.execute(
             """
             ALTER TABLE group_members
-            ADD COLUMN IF NOT EXISTS last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            ADD COLUMN IF NOT EXISTS last_read_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            ADD COLUMN IF NOT EXISTS stranger_country_code VARCHAR(2)
             """
         )
         await conn.execute(
@@ -1332,7 +1334,10 @@ def _iso(value):
 
 def _row_to_group(row: tuple) -> dict:
     is_direct = bool(row[7]) if len(row) > 7 else False
-    peer = row[8] if len(row) > 8 else None
+    is_member = bool(row[5]) if len(row) > 5 else False
+    is_stranger = bool(row[13]) if len(row) > 13 else False
+    peer_info = row[8] if len(row) > 8 and row[8] else {}
+    peer = peer_info.get("username")
     unread = int(row[9]) if len(row) > 9 and row[9] is not None else 0
     last_at = row[11] if len(row) > 11 else None
     last_message = row[10] if len(row) > 10 else None
@@ -1344,7 +1349,7 @@ def _row_to_group(row: tuple) -> dict:
         "created_by": row[2],
         "is_default": bool(row[3]),
         "created_at": _iso(row[4]),
-        "is_member": bool(row[5]) if len(row) > 5 else False,
+        "is_member": is_member,
         "member_count": int(row[6]) if len(row) > 6 else 0,
         "is_direct": is_direct,
         "peer": peer,
@@ -1352,7 +1357,8 @@ def _row_to_group(row: tuple) -> dict:
         "last_message": last_message,
         "last_at": _iso(last_at) if last_at else None,
         "last_sender": row[12] if len(row) > 12 else None,
-        "is_stranger": bool(row[13]) if len(row) > 13 else False,
+        "is_stranger": is_stranger,
+        "peer_country_code": peer_info.get("country_code") if is_member and is_stranger and is_direct else None,
         "stranger_left": bool(row[14]) if len(row) > 14 else False,
         "feedback_round": row[15] if len(row) > 15 else None,
     }
@@ -1366,7 +1372,8 @@ _GROUP_SELECT = """
                    ) AS is_member,
                    (SELECT COUNT(*) FROM group_members m WHERE m.group_id = g.id) AS member_count,
                    COALESCE(g.is_direct, FALSE) AS is_direct,
-                   (SELECT m.username FROM group_members m
+                   (SELECT jsonb_build_object('username', m.username, 'country_code', m.stranger_country_code)
+                    FROM group_members m
                     WHERE m.group_id = g.id AND m.username <> %s
                     LIMIT 1) AS peer,
                    COALESCE((
@@ -1643,7 +1650,9 @@ async def get_or_create_direct_chat(me: str, other: str) -> dict:
     return group
 
 
-async def search_stranger(user_id: int, username: str, search_id, start: bool, previous_group_id: int | None) -> dict:
+async def search_stranger(
+    user_id: int, username: str, search_id, start: bool, previous_group_id: int | None, *, country_code: str | None = None
+) -> dict:
     assert pool is not None
     async with pool.connection() as conn:
         account = await conn.execute(
@@ -1662,19 +1671,20 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
         if start:
             started = await conn.execute(
                 """
-                INSERT INTO stranger_queue (user_id, search_id, previous_user_id, search_until)
+                INSERT INTO stranger_queue (user_id, search_id, previous_user_id, search_until, country_code)
                 VALUES (%s, %s, (
                     SELECT peer.id FROM direct_chats d JOIN users peer ON peer.username =
                         CASE WHEN d.user_low = %s THEN d.user_high ELSE d.user_low END
                     WHERE d.group_id = %s AND %s IN (d.user_low, d.user_high)
-                ), clock_timestamp() + INTERVAL '5 minutes')
+                ), clock_timestamp() + INTERVAL '5 minutes', %s)
                 ON CONFLICT (user_id) DO UPDATE
                     SET search_id = EXCLUDED.search_id, previous_user_id = EXCLUDED.previous_user_id,
-                        matched_room = NULL, touched_at = clock_timestamp(), search_until = EXCLUDED.search_until
+                        matched_room = NULL, touched_at = clock_timestamp(), search_until = EXCLUDED.search_until,
+                        country_code = EXCLUDED.country_code
                 WHERE stranger_queue.search_id <> EXCLUDED.search_id
                 RETURNING user_id
                 """,
-                (user_id, search_id, username, previous_group_id, username),
+                (user_id, search_id, username, previous_group_id, username, country_code),
             )
             if await started.fetchone() and previous_group_id is not None:
                 left = await conn.execute(
@@ -1723,7 +1733,7 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
                 ORDER BY q.search_until, q.user_id
                 LIMIT 32
             )
-            SELECT a.user_id, ua.username, b.user_id, ub.username
+            SELECT a.user_id, ua.username, qa.country_code, b.user_id, ub.username, qb.country_code
             FROM candidates a JOIN candidates b ON a.user_id < b.user_id
                 AND a.previous_user_id IS DISTINCT FROM b.user_id
                 AND b.previous_user_id IS DISTINCT FROM a.user_id
@@ -1744,7 +1754,7 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
             await conn.commit()
             return {"status": "waiting", "left_chat": left_chat}
 
-        first_id, first_name, second_id, second_name = pair
+        first_id, first_name, first_country, second_id, second_name, second_country = pair
         group_id = await direct_chat_id(conn, first_name, second_name)
         await conn.execute(
             """
@@ -1756,7 +1766,17 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
             (group_id,),
         )
         await conn.execute(
-            "UPDATE stranger_queue SET matched_room = %s, touched_at = clock_timestamp() WHERE user_id IN (%s, %s)",
+            """
+            UPDATE group_members SET stranger_country_code = CASE WHEN username = %s THEN %s ELSE %s END
+            WHERE group_id = %s AND username IN (%s, %s)
+            """,
+            (first_name, first_country, second_country, group_id, first_name, second_name),
+        )
+        await conn.execute(
+            """
+            UPDATE stranger_queue SET matched_room = %s, touched_at = clock_timestamp(), country_code = NULL
+            WHERE user_id IN (%s, %s)
+            """,
             (group_id, first_id, second_id),
         )
         await conn.commit()

@@ -449,6 +449,24 @@ sudo git -C /opt/distributed-chat pull --ff-only
 sudo distributed-chat-compose up -d --build
 ```
 
+#### Show the matched stranger’s country
+
+Download and extract the [GeoLite2 Country MMDB](https://support.maxmind.com/knowledge-base/articles/download-and-update-maxmind-databases). Copy `GeoLite2-Country.mmdb` to the Lightsail instance, then install it from the directory containing the file.
+
+```bash
+sudo install -d -m 0755 /etc/distributed-chat/geoip
+sudo install -m 0644 GeoLite2-Country.mmdb /etc/distributed-chat/geoip/GeoLite2-Country.mmdb
+```
+
+New Lightsail stacks mount this directory automatically. On an existing instance, use `sudoedit /etc/distributed-chat/compose.lightsail.yml` to add this mount under `services.api`. If `api` already has a `volumes` list, append the item to it.
+
+```yaml
+    volumes:
+      - /etc/distributed-chat/geoip:/opt/chat/geoip:ro
+```
+
+Apply the change with `sudo distributed-chat-compose up -d --build --wait api` and deploy the updated frontend. The API looks up an approximate country through the trusted proxy when a guest starts searching and shares the country code with their match. The chat shows **Stranger joined** when the MMDB is unavailable or the address has no country. After replacing the database file with an updated copy, restart the API so it opens the new file.
+
 ### Backend on EC2
 
 The historical template was removed from tracking in `0954b38`. A recovered copy is for reference until its credential bootstrap is updated. The original EC2 user data embeds secret values and enables shell tracing.

@@ -65,6 +65,7 @@
     let strangerLeft = false;
     let strangerChatEnded = false;
     let feedbackRound = null;
+    let strangerJoinedLabel = "Stranger joined";
     let currentPeer = "";
     let peerOnline = false;
     let peerLastSeen = "";
@@ -660,7 +661,7 @@
       if (strangerStatusEl) {
         let label = "";
         if (currentIsStranger) {
-          label = strangerChatEnded ? "Chat ended" : strangerLeft ? "Stranger left" : "Stranger joined";
+          label = strangerChatEnded ? "Chat ended" : strangerLeft ? "Stranger left" : strangerJoinedLabel;
         }
         if (strangerStatusEl.textContent !== label) strangerStatusEl.textContent = label;
       }
@@ -1470,11 +1471,21 @@
       window.location.replace("/auth/login.html?next=" + encodeURIComponent("/console/chat?group=" + groupId));
     }
 
+    function strangerJoinLabel(countryCode) {
+      if (typeof countryCode !== "string" || countryCode === "ZZ" || !/^[A-Z]{2}$/.test(countryCode) || !Intl.DisplayNames) {
+        return "Stranger joined";
+      }
+      const names = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
+      const country = names.of(countryCode);
+      return country ? `Stranger joined from ${country}` : "Stranger joined";
+    }
+
     function applyGroup(group) {
       const name = group && group.name ? group.name : "Group";
       const isDirect = Boolean(group && group.is_direct);
       currentIsDirect = isDirect;
       currentIsStranger = isDirect && Boolean(group.is_stranger);
+      strangerJoinedLabel = strangerJoinLabel(currentIsStranger ? group.peer_country_code : null);
       strangerLeft = currentIsStranger && Boolean(group.stranger_left);
       feedbackRound = currentIsStranger ? group.feedback_round : null;
       const nextStranger = document.getElementById("next-stranger");

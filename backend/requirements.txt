@@ -9,3 +9,4 @@ bcrypt
 python-multipart
 SpeechRecognition>=3.10.0
 captcha==0.7.1
+maxminddb==3.3.0

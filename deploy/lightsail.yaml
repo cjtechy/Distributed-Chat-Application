@@ -166,6 +166,7 @@ Resources:
           mv "$staged_env" "$env_file"
         fi
 
+        install -d -m 0755 /etc/distributed-chat/geoip
         caddyfile=/etc/distributed-chat/Caddyfile
         if [ -n '${CertbotEmail}' ]; then
           printf '{\n    email %s\n}\n\n' '${CertbotEmail}' > "$caddyfile"
@@ -204,6 +205,8 @@ Resources:
             env_file: !override [/etc/distributed-chat/server.env]
             environment:
               FORWARDED_ALLOW_IPS: 172.28.240.2
+            volumes:
+              - /etc/distributed-chat/geoip:/opt/chat/geoip:ro
             restart: unless-stopped
 
           ws:
