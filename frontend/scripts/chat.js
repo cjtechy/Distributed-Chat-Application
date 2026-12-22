@@ -60,6 +60,8 @@
     let connectionState = "connecting";
     let presenceText = "";
     let currentIsDirect = false;
+    let currentIsStranger = false;
+    let strangerLeft = false;
     let currentPeer = "";
     let peerOnline = false;
     let peerLastSeen = "";
@@ -131,12 +133,15 @@
           if (!response.ok) return;
           const group = await response.json();
           const next = Boolean(group.online);
+          const departureChanged = currentIsStranger && !strangerLeft && group.stranger_left;
+          const onlineChanged = next !== peerOnline;
           if (group.last_seen) peerLastSeen = group.last_seen;
-          if (next !== peerOnline) {
+          if (departureChanged) strangerLeft = true;
+          if (onlineChanged) {
             peerOnline = next;
             if (peerOnline) markOwnMessagesDelivered();
-            updateOnlineList();
           }
+          if (onlineChanged || departureChanged) updateOnlineList();
         } catch {
           // Keep the last known presence if this poll fails.
         }
@@ -627,7 +632,11 @@
 
       if (currentIsDirect) {
         if (currentPeer && others.indexOf(currentPeer) >= 0) peerOnline = true;
-        presenceText = peerOnline ? "online" : peerPresenceLabel();
+        if (currentIsStranger) {
+          presenceText = strangerLeft ? "Stranger left" : "Stranger joined";
+        } else {
+          presenceText = peerPresenceLabel();
+        }
       } else if (others.length === 0) {
         presenceText = username ? "You're the only one here" : "No one online";
       } else if (others.length === 1) {
@@ -1323,6 +1332,13 @@
         window.location.replace("/console");
         return;
       }
+      if (data.type === "stranger_left") {
+        if (currentIsStranger) {
+          strangerLeft = true;
+          updateOnlineList();
+        }
+        return;
+      }
       if (data.type === "group_full") {
         stopReconnect();
         const maxUsers = data.max_users || 1000;
@@ -1415,9 +1431,11 @@
       const name = group && group.name ? group.name : "Group";
       const isDirect = Boolean(group && group.is_direct);
       currentIsDirect = isDirect;
+      currentIsStranger = isDirect && Boolean(group.is_stranger);
+      strangerLeft = currentIsStranger && Boolean(group.stranger_left);
       const nextStranger = document.getElementById("next-stranger");
       if (nextStranger) {
-        nextStranger.hidden = !window.chatGuestId || !isDirect || !group.is_stranger;
+        nextStranger.hidden = !window.chatGuestId || !currentIsStranger;
         nextStranger.dataset.previousGroup = String(groupId);
       }
       currentPeer = isDirect ? (group && (group.peer || group.name) ? (group.peer || group.name) : "") : "";

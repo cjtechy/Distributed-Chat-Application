@@ -181,7 +181,8 @@ async def init_db() -> None:
             """
             ALTER TABLE groups
             ADD COLUMN IF NOT EXISTS is_direct BOOLEAN NOT NULL DEFAULT FALSE,
-            ADD COLUMN IF NOT EXISTS is_stranger BOOLEAN NOT NULL DEFAULT FALSE
+            ADD COLUMN IF NOT EXISTS is_stranger BOOLEAN NOT NULL DEFAULT FALSE,
+            ADD COLUMN IF NOT EXISTS stranger_left BOOLEAN NOT NULL DEFAULT FALSE
             """
         )
         await conn.execute(
@@ -1260,6 +1261,7 @@ def _row_to_group(row: tuple) -> dict:
         "last_at": _iso(last_at) if last_at else None,
         "last_sender": row[12] if len(row) > 12 else None,
         "is_stranger": bool(row[13]) if len(row) > 13 else False,
+        "stranger_left": bool(row[14]) if len(row) > 14 else False,
     }
 
 
@@ -1293,7 +1295,7 @@ _GROUP_SELECT = """
                    (SELECT msg.username FROM messages msg
                     WHERE msg.group_id = g.id
                     ORDER BY msg.created_at DESC LIMIT 1) AS last_sender,
-                   g.is_stranger
+                   g.is_stranger, g.stranger_left
             FROM groups g
             """
 
@@ -1563,8 +1565,9 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
         if not await account.fetchone():
             return {"status": "unavailable"}
 
+        left_group_id = None
         if start:
-            await conn.execute(
+            started = await conn.execute(
                 """
                 INSERT INTO stranger_queue (user_id, search_id, previous_user_id, search_until)
                 VALUES (%s, %s, (
@@ -1576,9 +1579,27 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
                     SET search_id = EXCLUDED.search_id, previous_user_id = EXCLUDED.previous_user_id,
                         matched_room = NULL, touched_at = clock_timestamp(), search_until = EXCLUDED.search_until
                 WHERE stranger_queue.search_id <> EXCLUDED.search_id
+                RETURNING user_id
                 """,
                 (user_id, search_id, username, previous_group_id, username),
             )
+            if await started.fetchone() and previous_group_id is not None:
+                left = await conn.execute(
+                    """
+                    UPDATE groups g SET stranger_left = TRUE
+                    WHERE g.id = %s AND g.is_stranger AND NOT g.stranger_left
+                      AND g.expires_at > clock_timestamp()
+                      AND EXISTS (
+                          SELECT 1 FROM group_members m
+                          WHERE m.group_id = g.id AND m.username = %s
+                      )
+                    RETURNING g.id
+                    """,
+                    (previous_group_id, username),
+                )
+                left_row = await left.fetchone()
+                if left_row:
+                    left_group_id = left_row[0]
         result = await conn.execute(
             """
             UPDATE stranger_queue SET touched_at = clock_timestamp()
@@ -1594,7 +1615,7 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
         matched_room = row[0]
         if matched_room is not None:
             await conn.commit()
-            return {"status": "matched", "group_id": matched_room}
+            return {"status": "matched", "group_id": matched_room, "left_group_id": left_group_id}
 
         # Sample the searches closest to expiring without sorting the entire queue randomly.
         result = await conn.execute(
@@ -1628,12 +1649,16 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
         pair = await result.fetchone()
         if not pair:
             await conn.commit()
-            return {"status": "waiting"}
+            return {"status": "waiting", "left_group_id": left_group_id}
 
         first_id, first_name, second_id, second_name = pair
         group_id = await direct_chat_id(conn, first_name, second_name)
         await conn.execute(
-            "UPDATE groups SET is_stranger = TRUE, expires_at = clock_timestamp() + INTERVAL '10 minutes' WHERE id = %s",
+            """
+            UPDATE groups SET is_stranger = TRUE, stranger_left = FALSE,
+                              expires_at = clock_timestamp() + INTERVAL '10 minutes'
+            WHERE id = %s
+            """,
             (group_id,),
         )
         await conn.execute(
@@ -1642,8 +1667,8 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
         )
         await conn.commit()
     if user_id in (first_id, second_id):
-        return {"status": "matched", "group_id": group_id}
-    return {"status": "waiting"}
+        return {"status": "matched", "group_id": group_id, "left_group_id": left_group_id}
+    return {"status": "waiting", "left_group_id": left_group_id}
 
 
 async def cancel_stranger_search(user_id: int, search_id) -> None:

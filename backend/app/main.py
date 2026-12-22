@@ -936,6 +936,12 @@ async def find_stranger(
     match = await search_stranger(guest_id, username, payload.search_id, payload.start, payload.previous_group_id)
     if match["status"] == "unavailable":
         raise HTTPException(status_code=409, detail="Your encryption device is not ready. Try again.")
+    left_group_id = match.pop("left_group_id", None)
+    if left_group_id is not None:
+        try:
+            await publish_message({"type": "stranger_left", "group_id": left_group_id})
+        except Exception:
+            logging.getLogger(__name__).exception("Could not publish stranger departure for room %s", left_group_id)
     if match["status"] == "matched":
         await add_group_member_cache(match["group_id"], username)
     return match
