@@ -1463,16 +1463,26 @@ async def list_people(username: str, limit: int = 200) -> list[dict]:
     return [{"username": row[0]} for row in rows]
 
 
+_DIRECT_CHAT_HAS_ADMIN = """
+    EXISTS (
+        SELECT 1 FROM group_members member
+        JOIN users u ON u.username = member.username
+        WHERE member.group_id = g.id AND u.is_admin
+    )
+"""
+
+
 async def list_direct_chats(username: str) -> list[dict]:
     assert pool is not None
     async with pool.connection() as conn:
         result = await conn.execute(
             _GROUP_SELECT
-            + """
+            + f"""
             JOIN group_members mine
               ON mine.group_id = g.id AND mine.username = %s
             WHERE COALESCE(g.is_direct, FALSE) = TRUE
               AND g.expires_at > clock_timestamp()
+              AND NOT {_DIRECT_CHAT_HAS_ADMIN}
             ORDER BY last_at DESC NULLS LAST, g.created_at DESC
             """,
             (username, username, username, username, username),
@@ -1664,7 +1674,7 @@ async def unread_inbox(username: str) -> dict:
     assert pool is not None
     async with pool.connection() as conn:
         result = await conn.execute(
-            """
+            f"""
             SELECT
               COALESCE(SUM(CASE WHEN NOT counts.is_direct THEN counts.unread ELSE 0 END), 0)::int,
               COALESCE(SUM(CASE WHEN counts.is_direct THEN counts.unread ELSE 0 END), 0)::int
@@ -1679,6 +1689,7 @@ async def unread_inbox(username: str) -> dict:
               FROM group_members mine
               JOIN groups g ON g.id = mine.group_id
               WHERE mine.username = %s
+                AND (NOT COALESCE(g.is_direct, FALSE) OR NOT {_DIRECT_CHAT_HAS_ADMIN})
             ) counts
             """,
             (username, username),
