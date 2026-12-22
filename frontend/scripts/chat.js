@@ -41,6 +41,7 @@
     const sendEl = document.getElementById("send");
     const voiceBtn = document.getElementById("voice-btn");
     const typingEl = document.getElementById("typing-indicator");
+    const strangerStatusEl = document.getElementById("stranger-status");
     const onlineListEl = document.getElementById("online-list");
     if (groupBlurbEl) groupBlurbEl.textContent = "Opening room…";
 
@@ -621,6 +622,11 @@
       const others = [...onlineUsers].filter((name) => name !== username).sort();
       const allOnline = username ? [username, ...others] : [...onlineUsers].sort();
 
+      if (strangerStatusEl) {
+        const label = currentIsStranger ? (strangerLeft ? "Stranger left" : "Stranger joined") : "";
+        if (strangerStatusEl.textContent !== label) strangerStatusEl.textContent = label;
+      }
+
       if (onlineListEl) {
         onlineListEl.innerHTML = allOnline.length
           ? allOnline.map((name) => {
@@ -632,11 +638,7 @@
 
       if (currentIsDirect) {
         if (currentPeer && others.indexOf(currentPeer) >= 0) peerOnline = true;
-        if (currentIsStranger) {
-          presenceText = strangerLeft ? "Stranger left" : "Stranger joined";
-        } else {
-          presenceText = peerPresenceLabel();
-        }
+        presenceText = currentIsStranger ? "Connected" : peerPresenceLabel();
       } else if (others.length === 0) {
         presenceText = username ? "You're the only one here" : "No one online";
       } else if (others.length === 1) {
@@ -1469,7 +1471,7 @@
       }
       document.title = name + " — Chat";
       if (chatHeaderEl) chatHeaderEl.classList.remove("is-loading");
-      if (isDirect) updateOnlineList();
+      updateOnlineList();
     }
 
     let readFlushTimer = null;

@@ -874,6 +874,13 @@ body.direct-chat .bubble .sender {
   min-height: 1.2em;
 }
 
+#stranger-status:not(:empty) {
+  padding: 0 8px 6px;
+  color: var(--text2);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
 .compose-bar {
   display: flex;
   align-items: center;
