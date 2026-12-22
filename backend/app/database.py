@@ -1706,19 +1706,25 @@ async def search_stranger(
         result = await conn.execute(
             """
             UPDATE stranger_queue SET touched_at = clock_timestamp()
-            WHERE user_id = %s AND search_id = %s AND touched_at > clock_timestamp() - INTERVAL '15 seconds'
-                AND (matched_room IS NOT NULL OR search_until > clock_timestamp())
-            RETURNING matched_room
+            WHERE user_id = %s AND search_id = %s
+            RETURNING matched_room, search_until > clock_timestamp()
             """,
             (user_id, search_id),
         )
         row = await result.fetchone()
         if not row:
-            return {"status": "expired"}
-        matched_room = row[0]
+            return {"status": "inactive"}
+        matched_room, still_searching = row
         if matched_room is not None:
             await conn.commit()
             return {"status": "matched", "group_id": matched_room, "left_chat": left_chat}
+        if not still_searching:
+            # The poll holds the queue row lock. Once removed, this search cannot match later.
+            await conn.execute(
+                "DELETE FROM stranger_queue WHERE user_id = %s AND search_id = %s", (user_id, search_id)
+            )
+            await conn.commit()
+            return {"status": "expired"}
 
         # Sample the searches closest to expiring without sorting the entire queue randomly.
         result = await conn.execute(
@@ -1743,6 +1749,8 @@ async def search_stranger(
             JOIN users ub ON ub.id = b.user_id
             WHERE qa.matched_room IS NULL AND qb.matched_room IS NULL
               AND qa.search_until > clock_timestamp() AND qb.search_until > clock_timestamp()
+              AND qa.touched_at > clock_timestamp() - INTERVAL '15 seconds'
+              AND qb.touched_at > clock_timestamp() - INTERVAL '15 seconds'
               AND NOT ua.is_admin AND NOT ub.is_admin
             ORDER BY random() LIMIT 1
             FOR UPDATE OF qa, qb SKIP LOCKED FOR SHARE OF ua, ub SKIP LOCKED

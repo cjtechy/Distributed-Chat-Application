@@ -43,7 +43,7 @@
 
   function finishSearch(search, message, canRetry = false) {
     currentSearch = null;
-    cancel(search);
+    clearTimeout(search.timer);
     status.classList.remove("is-searching");
     status.textContent = message;
     closeButton.textContent = "Close";
@@ -109,6 +109,12 @@
     clearTimeout(matchTimer);
   }
 
+  function schedulePoll(search, start) {
+    if (currentSearch === search) {
+      search.timer = setTimeout(() => poll(search, start), 1800 + Math.random() * 400);
+    }
+  }
+
   async function poll(search, start) {
     if (currentSearch !== search) return;
     try {
@@ -119,13 +125,21 @@
         headers,
         body: JSON.stringify({ search_id: search.id, start, previous_group_id: search.previous }),
       });
-      const result = await response.json();
       if (currentSearch !== search) {
         cancel(search);
         return;
       }
+      if (response.status === 429 || response.status >= 500) {
+        schedulePoll(search, start);
+        return;
+      }
       if (response.status === 404) {
         throw new Error("Stranger matching is unavailable on this server.");
+      }
+      const result = await response.json();
+      if (currentSearch !== search) {
+        cancel(search);
+        return;
       }
       if (!response.ok) throw new Error(typeof result.detail === "string" ? result.detail : "Could not start the search.");
       if (result.left_chat) offerFeedback(result.left_chat.group_id, result.left_chat.feedback_round);
@@ -137,11 +151,19 @@
         finishSearch(search, "No stranger joined in time.", true);
         return;
       }
+      if (result.status === "inactive") {
+        finishSearch(search, "This search is no longer active.", true);
+        return;
+      }
       if (result.status !== "waiting") throw new Error("The search ended. Start a new search to try again.");
-      search.timer = setTimeout(() => poll(search, false), 1800 + Math.random() * 400);
+      schedulePoll(search, false);
     } catch (error) {
       if (currentSearch !== search) return;
-      finishSearch(search, error.message || "Could not find a chat.");
+      if (error instanceof TypeError || error.name === "TimeoutError" || error.name === "AbortError") {
+        schedulePoll(search, start);
+        return;
+      }
+      finishSearch(search, error.message || "Could not find a chat.", true);
     }
   }
 
