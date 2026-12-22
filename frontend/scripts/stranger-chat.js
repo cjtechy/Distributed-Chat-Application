@@ -88,7 +88,7 @@
     previousGroup = previous;
     const search = { id: crypto.randomUUID(), previous, timer: null };
     currentSearch = search;
-    status.textContent = "Looking for a stranger for up to 60 seconds…";
+    status.textContent = "Searching";
     status.classList.add("is-searching");
     retryButton.hidden = true;
     closeButton.textContent = "Cancel";

@@ -1574,7 +1574,7 @@ async def search_stranger(user_id: int, username: str, search_id, start: bool, p
                     SELECT peer.id FROM direct_chats d JOIN users peer ON peer.username =
                         CASE WHEN d.user_low = %s THEN d.user_high ELSE d.user_low END
                     WHERE d.group_id = %s AND %s IN (d.user_low, d.user_high)
-                ), clock_timestamp() + INTERVAL '60 seconds')
+                ), clock_timestamp() + INTERVAL '5 minutes')
                 ON CONFLICT (user_id) DO UPDATE
                     SET search_id = EXCLUDED.search_id, previous_user_id = EXCLUDED.previous_user_id,
                         matched_room = NULL, touched_at = clock_timestamp(), search_until = EXCLUDED.search_until
