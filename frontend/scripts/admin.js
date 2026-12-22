@@ -136,18 +136,19 @@
     var data = await response.json().catch(function () {
       return {};
     });
-    if (response.status === 401 || response.status === 403) {
-      var err = new Error(
-        response.status === 403 ? "This account is not an admin." : "Please sign in as admin."
-      );
-      err.auth = true;
-      throw err;
-    }
     if (!response.ok) {
       var detail = data.detail;
-      throw new Error(typeof detail === "string" ? detail : "Request failed");
+      var error = new Error(typeof detail === "string" ? detail : "Request failed");
+      error.auth = response.status === 401;
+      throw error;
     }
     return data;
+  }
+
+  async function loadSession() {
+    var session = await api("/admin/session");
+    adminUsername = session.username;
+    csrfToken = session.csrf_token;
   }
 
   async function loadOverview() {
@@ -572,8 +573,13 @@
           showLogin("Admin session could not be started.");
           return;
         }
-        csrfToken = data.csrf_token;
-        adminUsername = data.username;
+        try {
+          await loadSession();
+        } catch (err) {
+          if (!err.auth) throw err;
+          showLogin("The server accepted your sign-in, but the admin session could not be verified. If your browser blocks cross-site cookies, open the admin portal on a domain that shares the API’s site.");
+          return;
+        }
         await loadDashboard();
       } catch (err) {
         showError(err.message || "Sign in failed.");
@@ -607,9 +613,7 @@
 
   async function start() {
     try {
-      var session = await api("/admin/session");
-      adminUsername = session.username;
-      csrfToken = session.csrf_token;
+      await loadSession();
       await loadDashboard();
     } catch (err) {
       showLogin(err.auth ? "" : err.message);
