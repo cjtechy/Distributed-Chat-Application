@@ -2192,10 +2192,22 @@
       });
     }
 
-    if (window.visualViewport && messagesEl) {
-      window.visualViewport.addEventListener("resize", () => {
-        if (stickToBottom) queueScrollToBottom({ smooth: false, force: true });
-      });
+    if (window.visualViewport) {
+      const updateChatViewportHeight = () => {
+        if (!window.matchMedia("(max-width: 860px)").matches) return;
+        document.documentElement.style.setProperty(
+          "--chat-viewport-height",
+          `${window.visualViewport.height}px`
+        );
+      };
+      const onViewportResize = () => {
+        updateChatViewportHeight();
+        if (messagesEl && stickToBottom) queueScrollToBottom({ smooth: false, force: true });
+      };
+
+      updateChatViewportHeight();
+      window.visualViewport.addEventListener("resize", onViewportResize);
+      window.addEventListener("resize", onViewportResize);
     }
 
     if (messagesEl) messagesEl.addEventListener("click", (event) => {

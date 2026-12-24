@@ -2083,7 +2083,7 @@ body.console-chat .chat-room-meta {
   body.console-chat .chat-panel,
   body.console-chat .chat-panel.active,
   body.console-chat .chat-main {
-    height: 100dvh;
+    height: var(--chat-viewport-height, 100dvh);
   }
 
   body.console-chat .chat-header {

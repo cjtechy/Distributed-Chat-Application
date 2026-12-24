@@ -932,11 +932,11 @@ body.console-chat .console-main {
   }
 
   body.console-chat {
-    height: 100dvh;
+    height: var(--chat-viewport-height, 100dvh);
   }
 
   body.console-chat .console-app {
-    height: 100dvh;
+    height: var(--chat-viewport-height, 100dvh);
   }
 
   body.console-chat .console-main > .app {
