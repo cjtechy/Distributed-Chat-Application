@@ -1369,14 +1369,6 @@ body.console-chat .console-main {
   display: none;
 }
 
-.chat-footer .stranger-actions {
-  margin: 0 0 8px;
-}
-
-.chat-footer .stranger-actions .btn-ghost {
-  min-height: 42px;
-}
-
 .app-dialog .btn-danger {
   display: inline-flex;
   align-items: center;

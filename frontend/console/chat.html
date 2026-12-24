@@ -4,8 +4,8 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Chat — Distributed Chat</title>
-  <link rel="stylesheet" href="/assets/console.css?v=stranger-action-bottom">
-  <link rel="stylesheet" href="/assets/chat.css?v=site-skeleton-loader">
+  <link rel="stylesheet" href="/assets/console.css?v=composer-reference-design">
+  <link rel="stylesheet" href="/assets/chat.css?v=composer-reference-design">
 </head>
 <body class="console-chat">
   <div class="console-app">
@@ -163,11 +163,15 @@
                 </div>
                 <button id="cancel-reply" type="button" aria-label="Cancel reply">×</button>
               </div>
-              <div class="stranger-actions">
-                <button class="btn-ghost" id="next-stranger" type="button" data-stranger-search hidden>Next stranger</button>
-              </div>
               <form id="chat-form" class="compose-bar">
+                <button class="btn-skip" id="next-stranger" type="button" data-stranger-search aria-label="Skip this stranger" hidden>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 5l10 7-10 7V5z"/><path d="M19 5v14"/></svg>
+                  <span>Skip</span>
+                </button>
                 <div class="compose-field">
+                  <span class="compose-context-icon" aria-hidden="true">
+                    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"/><path d="M3.5 20a5.5 5.5 0 0 1 11 0M18 8v6m-3-3h6"/></svg>
+                  </span>
                   <input id="message" type="text" placeholder="Type a message" autocomplete="off" maxlength="4000">
                   <button class="btn-icon btn-attach" type="button" tabindex="-1" aria-hidden="true">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>

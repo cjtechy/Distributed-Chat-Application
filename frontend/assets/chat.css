@@ -2318,6 +2318,131 @@ body.console-chat .chat-room-meta {
   }
 }
 
+body.console-chat #chat-form {
+  gap: 8px;
+}
+
+body.console-chat #chat-form .btn-skip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  min-width: 82px;
+  height: 52px;
+  padding: 0 13px;
+  border: 1px solid #e3d9c8;
+  border-radius: 999px;
+  background: #fffdf8;
+  color: #332d22;
+  font: inherit;
+  font-size: 0.83rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, transform 0.15s;
+}
+
+body.console-chat #chat-form .btn-skip:hover {
+  transform: translateY(-1px);
+  border-color: #d4c5aa;
+  background: #f8f1e4;
+}
+
+body.console-chat #chat-form .btn-skip:focus-visible {
+  outline: 3px solid rgba(246, 199, 68, 0.45);
+  outline-offset: 2px;
+}
+
+body.console-chat #chat-form .btn-skip[hidden] {
+  display: none !important;
+}
+
+body.console-chat #chat-form .compose-field {
+  min-height: 52px;
+  gap: 7px;
+  padding: 4px 6px 4px 9px;
+  border: 1px solid #e6dccb;
+  border-radius: 999px;
+  background: #fffdf8;
+}
+
+body.console-chat #chat-form .compose-field:focus-within {
+  border-color: #e8bd4d;
+  box-shadow: 0 0 0 2px rgba(246, 199, 68, 0.22);
+}
+
+body.console-chat .compose-context-icon {
+  display: grid;
+  flex: 0 0 29px;
+  place-items: center;
+  width: 29px;
+  height: 29px;
+  border: 1px dashed #c9b99b;
+  border-radius: 50%;
+  color: #76664d;
+}
+
+body.console-chat #chat-form #message {
+  color: #332d22;
+}
+
+body.console-chat #chat-form #message::placeholder {
+  color: #928875;
+}
+
+body.console-chat #chat-form .btn-attach {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #f5f0e7;
+  color: #453c2f;
+}
+
+body.console-chat #chat-form .btn-send {
+  width: 52px;
+  height: 52px;
+  background: #f6c744;
+  color: #332912;
+  box-shadow: 0 4px 12px rgba(246, 199, 68, 0.2);
+}
+
+body.console-chat #chat-form .btn-send:hover {
+  background: #f3ba25;
+  color: #332912;
+}
+
+body.console-chat #chat-form .btn-voice:not(.recording) {
+  width: 52px;
+  height: 52px;
+  border: 1px solid #e3d9c8;
+  background: #fffdf8;
+  color: #76664d;
+}
+
+@media (max-width: 860px) {
+  body.console-chat #chat-form {
+    gap: 7px;
+  }
+
+  body.console-chat #chat-form .btn-skip {
+    min-width: 70px;
+    height: 44px;
+    gap: 4px;
+    padding: 0 9px;
+    font-size: 0.77rem;
+  }
+
+  body.console-chat #chat-form .compose-field {
+    min-height: 44px;
+  }
+
+  body.console-chat #chat-form .btn-send,
+  body.console-chat #chat-form .btn-voice:not(.recording) {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 .call-overlay {
   --call-line: rgba(255, 255, 255, 0.09);
   --call-panel: rgba(23, 23, 23, 0.94);
