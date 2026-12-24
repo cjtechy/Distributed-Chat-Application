@@ -1293,23 +1293,10 @@ body.console-chat .console-main {
 
 .conversation-dialog[open] .stranger-search-status.is-searching::before {
   content: "";
-  flex: 0 0 18px;
-  height: 18px;
-  border: 2px solid var(--border2);
-  border-top-color: var(--sky);
-  border-right-color: var(--sky);
-  border-radius: 50%;
-  animation: stranger-search-spin 0.9s linear infinite;
-}
-
-@keyframes stranger-search-spin {
-  to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .conversation-dialog[open] .stranger-search-status.is-searching::before {
-    animation: none;
-  }
+  flex: 0 0 31px;
+  width: 31px;
+  height: 34px;
+  background: url("https://cdn.techgroupkenya.co.ke/images/tgk-loader.svg") center / contain no-repeat;
 }
 
 .stranger-actions .btn-ghost {
