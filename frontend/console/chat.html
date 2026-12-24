@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <title>Chat — Distributed Chat</title>
-  <link rel="stylesheet" href="/assets/console.css?v=site-skeleton-loader">
+  <link rel="stylesheet" href="/assets/console.css?v=stranger-action-bottom">
   <link rel="stylesheet" href="/assets/chat.css?v=site-skeleton-loader">
 </head>
 <body class="console-chat">
@@ -119,9 +119,6 @@
                 </a>
               </div>
             </header>
-            <div class="stranger-actions">
-              <button class="btn-ghost" id="next-stranger" type="button" data-stranger-search hidden>Next stranger</button>
-            </div>
             <div id="group-call-banner" class="group-call-banner" hidden>
               <span class="group-call-banner-pulse" aria-hidden="true"></span>
               <span id="group-call-banner-text">Ongoing group call</span>
@@ -165,6 +162,9 @@
                   <span id="reply-preview-text"></span>
                 </div>
                 <button id="cancel-reply" type="button" aria-label="Cancel reply">×</button>
+              </div>
+              <div class="stranger-actions">
+                <button class="btn-ghost" id="next-stranger" type="button" data-stranger-search hidden>Next stranger</button>
               </div>
               <form id="chat-form" class="compose-bar">
                 <div class="compose-field">

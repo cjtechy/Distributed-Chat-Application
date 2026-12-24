@@ -951,6 +951,18 @@ body.console-chat .console-main {
     padding: 12px 14px 108px;
   }
 
+  body.console-home .stranger-actions {
+    position: fixed;
+    right: 12px;
+    bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 12px);
+    left: 12px;
+    z-index: 29;
+  }
+
+  body.console-home .stranger-actions .btn-ghost {
+    border-radius: 14px;
+  }
+
   body.console-chat {
     height: var(--chat-viewport-height, 100dvh);
   }
@@ -1319,12 +1331,50 @@ body.console-chat .console-main {
   background: var(--site-loader-image) center / contain no-repeat;
 }
 
+.stranger-actions {
+  display: flex;
+  flex-shrink: 0;
+  margin-top: 10px;
+}
+
+.stranger-actions:has(> [hidden]) {
+  display: none;
+}
+
 .stranger-actions .btn-ghost {
-  margin: 0 12px 8px;
+  width: 100%;
+  min-height: 48px;
+  margin: 0;
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--sky);
+  box-shadow: 0 6px 18px rgba(0, 229, 195, 0.2);
+  color: var(--ink);
+  font-size: 0.94rem;
+  font-weight: 750;
+}
+
+.stranger-actions .btn-ghost:hover {
+  background: var(--sky2);
+  color: var(--ink);
+}
+
+.stranger-actions .btn-ghost:focus-visible {
+  outline: 3px solid rgba(0, 229, 195, 0.45);
+  outline-offset: 3px;
 }
 
 .stranger-actions [hidden] {
   display: none;
+}
+
+.chat-footer .stranger-actions {
+  margin: 0 0 8px;
+}
+
+.chat-footer .stranger-actions .btn-ghost {
+  min-height: 42px;
 }
 
 .app-dialog .btn-danger {
