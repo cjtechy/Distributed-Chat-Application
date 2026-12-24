@@ -13,6 +13,7 @@
   --border2: #2a2a2a;
   --red: #e85a5a;
   --ink: #04241f;
+  --site-loader-image: url("https://cdn.techgroupkenya.co.ke/images/tgk-loader.svg");
   --nav-w: 248px;
   --tabbar-h: 72px;
   --silk: cubic-bezier(0.16, 1, 0.3, 1);
@@ -259,6 +260,15 @@ body.console-chat .console-main {
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
   margin-bottom: 24px;
+}
+
+#stats:has(.stat-card.is-loading)::before {
+  content: "";
+  grid-column: 1 / -1;
+  justify-self: center;
+  width: 56px;
+  height: 62px;
+  background: var(--site-loader-image) center / contain no-repeat;
 }
 
 .stat-card,
@@ -747,6 +757,16 @@ body.console-chat .console-main {
   list-style: none;
   display: flex;
   flex-direction: column;
+}
+
+.wa-thread-list[aria-busy="true"]::before {
+  content: "";
+  align-self: center;
+  flex: 0 0 62px;
+  width: 56px;
+  height: 62px;
+  margin-bottom: 4px;
+  background: var(--site-loader-image) center / contain no-repeat;
 }
 
 .wa-thread {
@@ -1293,10 +1313,10 @@ body.console-chat .console-main {
 
 .conversation-dialog[open] .stranger-search-status.is-searching::before {
   content: "";
-  flex: 0 0 31px;
-  width: 31px;
-  height: 34px;
-  background: url("https://cdn.techgroupkenya.co.ke/images/tgk-loader.svg") center / contain no-repeat;
+  flex: 0 0 56px;
+  width: 56px;
+  height: 62px;
+  background: var(--site-loader-image) center / contain no-repeat;
 }
 
 .stranger-actions .btn-ghost {

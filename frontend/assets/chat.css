@@ -1254,6 +1254,17 @@ body.console-chat .sidebar-header {
   transition: opacity 0.28s var(--silk), visibility 0.28s var(--silk);
 }
 
+.chat-skeleton::after {
+  content: "";
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  width: 56px;
+  height: 62px;
+  transform: translateX(-50%);
+  background: var(--site-loader-image) center / contain no-repeat;
+}
+
 .chat-skeleton.is-hidden {
   opacity: 0;
   visibility: hidden;
@@ -1329,6 +1340,16 @@ body.console-chat .sidebar-header {
 .chat-header.is-loading #status {
   min-width: 72px;
   min-height: 11px;
+}
+
+.chat-header.is-loading #status::after {
+  content: "";
+  display: inline-block;
+  width: 24px;
+  height: 27px;
+  margin-left: 7px;
+  vertical-align: middle;
+  background: var(--site-loader-image) center / contain no-repeat;
 }
 
 .chat-header.is-loading .connection-status-indicator {
