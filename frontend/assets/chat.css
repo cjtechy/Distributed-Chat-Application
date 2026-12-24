@@ -2331,10 +2331,10 @@ body.console-chat #chat-form .btn-skip {
   min-width: 82px;
   height: 52px;
   padding: 0 13px;
-  border: 1px solid #e3d9c8;
+  border: 1px solid rgba(0, 229, 195, 0.32);
   border-radius: 999px;
-  background: #fffdf8;
-  color: #332d22;
+  background: rgba(0, 229, 195, 0.1);
+  color: var(--sky);
   font: inherit;
   font-size: 0.83rem;
   font-weight: 700;
@@ -2344,12 +2344,12 @@ body.console-chat #chat-form .btn-skip {
 
 body.console-chat #chat-form .btn-skip:hover {
   transform: translateY(-1px);
-  border-color: #d4c5aa;
-  background: #f8f1e4;
+  border-color: rgba(0, 229, 195, 0.55);
+  background: rgba(0, 229, 195, 0.18);
 }
 
 body.console-chat #chat-form .btn-skip:focus-visible {
-  outline: 3px solid rgba(246, 199, 68, 0.45);
+  outline: 3px solid rgba(0, 229, 195, 0.4);
   outline-offset: 2px;
 }
 
@@ -2361,14 +2361,14 @@ body.console-chat #chat-form .compose-field {
   min-height: 52px;
   gap: 7px;
   padding: 4px 6px 4px 9px;
-  border: 1px solid #e6dccb;
+  border: 1px solid var(--border2);
   border-radius: 999px;
-  background: #fffdf8;
+  background: var(--bg3);
 }
 
 body.console-chat #chat-form .compose-field:focus-within {
-  border-color: #e8bd4d;
-  box-shadow: 0 0 0 2px rgba(246, 199, 68, 0.22);
+  border-color: rgba(0, 229, 195, 0.55);
+  box-shadow: 0 0 0 2px rgba(0, 229, 195, 0.2);
 }
 
 body.console-chat .compose-context-icon {
@@ -2377,46 +2377,46 @@ body.console-chat .compose-context-icon {
   place-items: center;
   width: 29px;
   height: 29px;
-  border: 1px dashed #c9b99b;
+  border: 1px dashed var(--border2);
   border-radius: 50%;
-  color: #76664d;
+  color: var(--text2);
 }
 
 body.console-chat #chat-form #message {
-  color: #332d22;
+  color: var(--text);
 }
 
 body.console-chat #chat-form #message::placeholder {
-  color: #928875;
+  color: var(--text3);
 }
 
 body.console-chat #chat-form .btn-attach {
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: #f5f0e7;
-  color: #453c2f;
+  background: var(--bg4);
+  color: var(--text2);
 }
 
 body.console-chat #chat-form .btn-send {
   width: 52px;
   height: 52px;
-  background: #f6c744;
-  color: #332912;
-  box-shadow: 0 4px 12px rgba(246, 199, 68, 0.2);
+  background: var(--sky);
+  color: var(--ink);
+  box-shadow: 0 4px 12px rgba(0, 229, 195, 0.2);
 }
 
 body.console-chat #chat-form .btn-send:hover {
-  background: #f3ba25;
-  color: #332912;
+  background: var(--sky2);
+  color: var(--ink);
 }
 
 body.console-chat #chat-form .btn-voice:not(.recording) {
   width: 52px;
   height: 52px;
-  border: 1px solid #e3d9c8;
-  background: #fffdf8;
-  color: #76664d;
+  border: 1px solid var(--border2);
+  background: var(--bg4);
+  color: var(--text2);
 }
 
 @media (max-width: 860px) {
